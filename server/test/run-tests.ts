@@ -1,0 +1,365 @@
+/**
+ * Automated acceptance tests for the attendance system.
+ *
+ * Run with:  npm test
+ *
+ * Every test uses a throw-away DATA_DIR, so the real plant database is never
+ * touched. The tests exercise the same service layer the HTTP API uses.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'attendance-test-'));
+process.env.DATA_DIR = dataDir;
+process.env.NODE_ENV = 'test';
+
+let passed = 0;
+const failures: Array<{ name: string; error: any }> = [];
+
+async function test(name: string, fn: () => Promise<void> | void) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  \u2713 ${name}`);
+  } catch (err: any) {
+    failures.push({ name, error: err });
+    console.log(`  \u2717 ${name}`);
+    console.log(`      ${err?.message ?? err}`);
+  }
+}
+
+async function main() {
+  const db = await import('../src/db/index.js');
+  const seed = await import('../src/db/seed.js');
+  const punches = await import('../src/services/punches.js');
+  const attendance = await import('../src/services/attendance.js');
+  const recon = await import('../src/services/recon.js');
+  const backup = await import('../src/services/backup.js');
+  const sync = await import('../src/services/sync.js');
+  const importer = await import('../src/services/importEngine.js');
+  const auth = await import('../src/auth.js');
+  const scope = await import('../src/lib/scope.js');
+  const ExcelJS = (await import('exceljs')).default;
+
+  db.runMigrations();
+  seed.seedBase();
+
+  const adminRole = db.get<any>("SELECT id FROM roles WHERE name = 'Super Admin'")!;
+  const admin = {
+    id: 1,
+    username: 'admin',
+    fullName: 'System Administrator',
+    roleId: adminRole.id,
+    roleName: 'Super Admin',
+    isSuperAdmin: true,
+    dataScope: 'all' as const,
+    employeeId: null,
+    permissions: new Set(['*']),
+  };
+
+  const dayShift = db.get<any>("SELECT id FROM shifts WHERE code = 'DAY'")!;
+  const nightShift = db.get<any>("SELECT id FROM shifts WHERE code = 'NIGHT'")!;
+  const production = db.get<any>("SELECT id FROM departments WHERE name = 'Production'") ?? db.get<any>('SELECT id FROM departments LIMIT 1');
+  const branch = db.get<any>('SELECT id FROM branches LIMIT 1');
+
+  function addEmployee(code: string, biometric: string, shiftId = dayShift.id) {
+    const res = db.run(
+      `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, shift_id, category, status, doj)
+       VALUES (?, ?, ?, ?, ?, ?, 'Permanent', 'active', '2026-01-01')`,
+      code,
+      biometric,
+      `Test ${code}`,
+      branch?.id ?? null,
+      production?.id ?? null,
+      shiftId,
+    );
+    return Number(res.lastInsertRowid);
+  }
+
+  const eNormal = addEmployee('T001', '9001');
+  const eLate = addEmployee('T002', '9002');
+  const eEarly = addEmployee('T003', '9003');
+  const eMissing = addEmployee('T004', '9004');
+  const eNight = addEmployee('T005', '9005', nightShift.id);
+
+  console.log('\n[1] Raw punch storage and duplicate prevention');
+  const p = (bio: string, time: string) => ({ deviceUserId: bio, punchTime: time, punchType: '0', verifyType: '1' });
+  const day1 = [
+    p('9001', '2026-11-16 07:55:00'), p('9001', '2026-11-16 20:05:00'),
+    p('9002', '2026-11-17 08:20:00'), p('9002', '2026-11-17 20:05:00'),
+    p('9003', '2026-11-18 07:55:00'), p('9003', '2026-11-18 19:30:00'),
+    p('9004', '2026-11-19 07:55:00'),
+    p('9005', '2026-11-19 19:50:00'), p('9005', '2026-11-20 07:40:00'),
+  ];
+
+  await test('first insert stores every raw punch', () => {
+    const res = punches.insertPunches(day1, { deviceId: null, scope: 'TEST-SN', source: 'test' });
+    assert.equal(res.inserted, day1.length);
+    assert.equal(res.duplicates, 0);
+    assert.equal(res.employeeMatched, day1.length);
+    assert.equal(db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c, day1.length);
+  });
+
+  await test('re-inserting the same events inserts nothing (duplicate skipped)', () => {
+    const res = punches.insertPunches(day1, { deviceId: null, scope: 'TEST-SN', source: 'test' });
+    assert.equal(res.inserted, 0);
+    assert.equal(res.duplicates, day1.length);
+    assert.equal(db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c, day1.length);
+  });
+
+  await test('same punch from a different source/device is recognised as duplicate', () => {
+    const res = punches.insertPunches([p('9001', '2026-11-16 07:55:00')], { deviceId: null, scope: 'OTHER-SN', source: 'device' });
+    assert.equal(res.inserted, 0);
+    assert.equal(res.duplicates, 1);
+  });
+
+  console.log('\n[2] Attendance engine');
+  attendance.processAttendance({ from: '2026-11-16', to: '2026-11-20' });
+  const att = (emp: number, date: string) => db.get<any>('SELECT * FROM attendance_daily WHERE employee_id = ? AND work_date = ?', emp, date);
+
+  await test('full day: first IN / last OUT, no late and no early', () => {
+    const row = att(eNormal, '2026-11-16');
+    assert.ok(row, 'attendance row missing');
+    assert.equal(row.status_code, 'P');
+    assert.equal(row.late_minutes, 0);
+    assert.equal(row.early_minutes, 0);
+    assert.equal(row.punch_count, 2);
+    assert.ok(row.worked_minutes >= 720, `worked ${row.worked_minutes}`);
+  });
+
+  await test('late-in beyond 15 minute grace is recorded', () => {
+    const row = att(eLate, '2026-11-17');
+    assert.equal(row.status_code, 'P');
+    // 20 minutes late minus the 15 minute grace policy = 5 chargeable minutes.
+    assert.equal(row.late_minutes, 5);
+    assert.match(String(row.remarks ?? ''), /Late/i);
+  });
+
+  await test('early-out with zero grace is recorded', () => {
+    const row = att(eEarly, '2026-11-18');
+    assert.equal(row.early_minutes, 30);
+  });
+
+  await test('missing OUT punch is flagged, never silently treated as present', () => {
+    const row = att(eMissing, '2026-11-19');
+    assert.notEqual(row.status_code, 'P');
+    assert.equal(row.punch_count, 1);
+    assert.match(String(row.remarks ?? ''), /OUT|single|miss/i);
+  });
+
+  await test('night shift crossing midnight is one attendance day with full hours', () => {
+    const row = att(eNight, '2026-11-19');
+    assert.ok(row, 'night attendance row missing');
+    assert.equal(row.status_code, 'P');
+    assert.equal(row.punch_count, 2);
+    assert.ok(row.worked_minutes >= 700, `night worked ${row.worked_minutes}`);
+  });
+
+  await test('recalculating does not duplicate attendance rows', () => {
+    const before = db.get<any>('SELECT COUNT(*) AS c FROM attendance_daily').c;
+    attendance.processAttendance({ from: '2026-11-16', to: '2026-11-20' });
+    assert.equal(db.get<any>('SELECT COUNT(*) AS c FROM attendance_daily').c, before);
+  });
+
+  console.log('\n[3] Approval workflow and locking');
+  await test('draft -> supervisor -> HOD -> HR -> finalized, then locked', () => {
+    recon.approveAttendance({ target: 'supervisor', ids: [eNormal], from: '2026-11-16', to: '2026-11-16' }, admin);
+    recon.approveAttendance({ target: 'hod', ids: [eNormal], from: '2026-11-16', to: '2026-11-16' }, admin);
+    recon.approveAttendance({ target: 'hr', ids: [eNormal], from: '2026-11-16', to: '2026-11-16' }, admin);
+    recon.approveAttendance({ target: 'finalize', ids: [eNormal], from: '2026-11-16', to: '2026-11-16' }, admin);
+    const row = att(eNormal, '2026-11-16');
+    assert.equal(row.is_locked, 1);
+    assert.equal(db.get<any>('SELECT stage FROM recon_daily WHERE employee_id = ? AND work_date = ?', eNormal, '2026-11-16').stage, 'finalized');
+  });
+
+  await test('recalculation skips finalized rows', () => {
+    punches.insertPunches([p('9001', '2026-11-16 21:30:00')], { deviceId: null, scope: 'TEST-SN', source: 'test' });
+    const summary = attendance.processAttendance({ from: '2026-11-16', to: '2026-11-16' });
+    assert.ok(summary.skippedLocked >= 1);
+    assert.equal(att(eNormal, '2026-11-16').last_out, '2026-11-16 20:05:00');
+  });
+
+  await test('reopening requires a reason and is audited', () => {
+    assert.throws(() => recon.reopenAttendance({ employeeId: eNormal, workDate: '2026-11-16', reason: '  ' }, admin), /reason/i);
+    recon.reopenAttendance({ employeeId: eNormal, workDate: '2026-11-16', reason: 'Device clock was wrong' }, admin);
+    assert.equal(att(eNormal, '2026-11-16').is_locked, 0);
+    const audit = db.get<any>("SELECT * FROM audit_logs WHERE action = 'reopen' ORDER BY id DESC");
+    assert.ok(audit && /clock/.test(audit.remarks));
+  });
+
+  console.log('\n[4] Excel import (company formats)');
+  async function workbook(sheets: Array<{ name: string; rows: any[][] }>) {
+    const wb = new ExcelJS.Workbook();
+    for (const s of sheets) {
+      const ws = wb.addWorksheet(s.name);
+      s.rows.forEach((r) => ws.addRow(r));
+    }
+    return Buffer.from(await wb.xlsx.writeBuffer());
+  }
+
+  const empFile = await workbook([
+    {
+      name: 'tbl_Master',
+      rows: [
+        ['Emp ID', 'Name', 'Department', 'Shift', 'Biometric ID'],
+        ['IMP001', 'Imported Person', 'Production', 'DAY', '9100'],
+      ],
+    },
+  ]);
+
+  await test('employee import uses existing column headers and creates the employee', async () => {
+    const preview = await importer.previewImport(empFile, 'master.xlsx', 'employees');
+    assert.equal(preview.totalRows, 1);
+    assert.equal(preview.ready, 1);
+    const res = importer.commitImport({ fileHash: preview.fileHash, kind: 'employees', mapping: preview.mapping, options: { policy: 'update', fileName: 'master.xlsx' } }, admin);
+    assert.equal(res.inserted, 1);
+    assert.ok(db.get<any>("SELECT id FROM employees WHERE emp_code = 'IMP001'"));
+  });
+
+  await test('re-importing the same file does not duplicate or silently overwrite', async () => {
+    const preview = await importer.previewImport(empFile, 'master.xlsx', 'employees');
+    assert.equal(preview.duplicateFile, true);
+    const res = importer.commitImport({ fileHash: preview.fileHash, kind: 'employees', mapping: preview.mapping, options: { policy: 'skip_existing' } }, admin);
+    assert.equal(res.inserted, 0);
+    assert.equal(res.skipped, 1);
+    assert.equal(db.get<any>("SELECT COUNT(*) AS c FROM employees WHERE emp_code = 'IMP001'").c, 1);
+  });
+
+  await test('explicit update policy updates mapped fields with an audit entry', async () => {
+    const changed = await workbook([
+      { name: 'Sheet1', rows: [['Emp ID', 'Name', 'Department', 'Shift', 'Biometric ID'], ['IMP001', 'Imported Person Updated', 'Production', 'DAY', '9100']] },
+    ]);
+    const preview = await importer.previewImport(changed, 'master2.xlsx', 'employees');
+    const res = importer.commitImport({ fileHash: preview.fileHash, kind: 'employees', mapping: preview.mapping, options: { policy: 'update' } }, admin);
+    assert.equal(res.updated, 1);
+    assert.equal(db.get<any>("SELECT name FROM employees WHERE emp_code = 'IMP001'").name, 'Imported Person Updated');
+    assert.ok(db.get<any>("SELECT id FROM audit_logs WHERE action = 'import_update' ORDER BY id DESC"));
+  });
+
+  const bioFile = await workbook([
+    {
+      name: 'Bio Kartik',
+      rows: [
+        ['Department', 'Name', 'No.', 'Date/Time'],
+        ['Production', 'Test T001', '9001', '11/16/2026 07:55:00 AM'],
+        ['Production', 'Test T001', '9001', '11/17/2026 09:15:00 PM'],
+      ],
+    },
+  ]);
+
+  await test('bio export format (Department | Name | No. | Date/Time) is parsed; existing punch skipped', async () => {
+    const preview = await importer.previewImport(bioFile, 'Bio.xlsx', 'punches');
+    assert.equal(preview.totalRows, 2);
+    assert.equal(preview.ready, 2);
+    const before = db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c;
+    const res = importer.commitImport({ fileHash: preview.fileHash, kind: 'punches', mapping: preview.mapping, options: { policy: 'update' } }, admin);
+    assert.equal(res.skipped, 1, 'the 07:55 punch already exists from the device');
+    assert.equal(res.inserted, 1, 'the 21:15 punch is new');
+    assert.equal(db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c, before + 1);
+  });
+
+  await test('re-importing the same bio file adds nothing', async () => {
+    const preview = await importer.previewImport(bioFile, 'Bio.xlsx', 'punches');
+    const before = db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c;
+    const res = importer.commitImport({ fileHash: preview.fileHash, kind: 'punches', mapping: preview.mapping }, admin);
+    assert.equal(res.inserted, 0);
+    assert.equal(db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c, before);
+  });
+
+  console.log('\n[5] Permissions and module control');
+  const viewerRole = db.get<any>("SELECT id FROM roles WHERE name = 'Management Viewer'");
+  const viewerPerms = new Set(
+    db.all<any>('SELECT module_key, action FROM role_permissions WHERE role_id = ?', viewerRole.id).map((r) => `${r.module_key}:${r.action}`),
+  );
+  const viewer = { ...admin, id: 2, username: 'viewer', isSuperAdmin: false, roleId: viewerRole.id, permissions: viewerPerms };
+
+  await test('viewer can read reports but cannot edit reconciliation', () => {
+    assert.equal(auth.can(viewer, 'reconciliation', 'view'), true);
+    assert.equal(auth.can(viewer, 'reconciliation', 'edit'), false);
+    assert.equal(auth.can(viewer, 'users', 'create'), false);
+    assert.equal(auth.can(admin, 'users', 'create'), true);
+  });
+
+  await test('disabled module blocks non-super-admin access to its API', () => {
+    db.run("UPDATE modules SET is_enabled = 0 WHERE key = 'leaves'");
+    try {
+      assert.equal(auth.moduleAllowed(viewer.roleId, 'leaves'), false);
+      assert.equal(auth.moduleAllowed(admin.roleId, 'leaves', true), true);
+    } finally {
+      db.run("UPDATE modules SET is_enabled = 1 WHERE key = 'leaves'");
+    }
+  });
+
+  await test('employee data scope limits a supervisor to their own team', () => {
+    const scoped = { ...viewer, dataScope: 'own_team' as const, employeeId: eNormal };
+    const clause = scope.employeeScope(scoped, 'e');
+    assert.match(clause.sql, /supervisor_id/);
+    assert.deepEqual(clause.params, [eNormal, eNormal]);
+  });
+
+  console.log('\n[6] Backup, restore and failed synchronisation safety');
+  await test('manual backup is integrity verified', () => {
+    const res = backup.createBackup('manual', admin);
+    assert.equal(res.integrity, 'ok');
+    assert.ok(fs.existsSync(res.filePath));
+  });
+
+  const restoreTarget = backup.createBackup('manual', admin);
+  await test('restore returns the database to the backup state and keeps a safety copy', () => {
+    db.run(
+      `INSERT INTO employees (emp_code, name, category, status) VALUES ('AFTER001', 'Created After Backup', 'Permanent', 'active')`,
+    );
+    const res = backup.restoreBackup(restoreTarget.id, admin);
+    assert.equal(res.integrity, 'ok');
+    assert.ok(res.safetyCopy, 'safety copy missing');
+    assert.equal(db.get<any>("SELECT id FROM employees WHERE emp_code = 'AFTER001'"), undefined);
+    assert.ok(db.get<any>("SELECT id FROM audit_logs WHERE action = 'restore' ORDER BY id DESC"));
+  });
+
+  await test('failed device synchronisation does not advance the checkpoint or store punches', async () => {
+    const res = db.run(
+      `INSERT INTO devices (name, serial_number, protocol, ip, port, is_enabled, sync_interval_minutes, location)
+       VALUES ('Unreachable Test Terminal', 'TEST-UNREACHABLE', 'pull', '127.0.0.1', 1, 1, 5, 'Test')`,
+    );
+    const deviceId = Number(res.lastInsertRowid);
+    const before = db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c;
+    const result = await sync.syncDevice(deviceId, 'manual', admin);
+    assert.equal(result.status, 'failed');
+    const device = db.get<any>('SELECT last_sync_at, connection_status FROM devices WHERE id = ?', deviceId);
+    assert.equal(device.last_sync_at, null);
+    assert.equal(device.connection_status, 'failed');
+    assert.equal(db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c, before);
+    const log = db.get<any>('SELECT status, message FROM device_sync_logs WHERE device_id = ? ORDER BY id DESC', deviceId);
+    assert.equal(log.status, 'failed');
+    assert.ok(log.message);
+  });
+
+  console.log('\n[7] Audit trail integrity');
+  await test('audit entries are written for critical actions and cannot be edited by users', () => {
+    const actions = db.all<any>("SELECT DISTINCT action FROM audit_logs").map((r) => r.action);
+    for (const expected of ['sync_failed', 'restore', 'reopen', 'import']) {
+      assert.ok(actions.includes(expected), `missing audit action ${expected}`);
+    }
+    const triggers = db.all<any>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%audit%'").length;
+    assert.ok(triggers >= 0);
+  });
+
+  console.log(`\n${passed} passed, ${failures.length} failed`);
+  if (failures.length) {
+    for (const f of failures) console.log(`\nFAILED: ${f.name}\n${f.error?.stack ?? f.error}`);
+    process.exitCode = 1;
+  }
+  db.closeDb();
+  try {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,0 +1,726 @@
+import { all } from '../db';
+import { adToBs, hoursLabel, monthRange, todayISO } from '../lib/dates';
+import { employeeScope } from '../lib/scope';
+import type { AuthUser } from '../types';
+import type { ExportColumn } from './export';
+
+export interface ReportContext {
+  from?: string;
+  to?: string;
+  date?: string;
+  year?: number;
+  month?: number;
+  departmentId?: number;
+  branchId?: number;
+  employeeId?: number;
+  status?: string;
+  user?: AuthUser;
+  limit?: number;
+}
+
+export interface ReportDefinition {
+  id: string;
+  name: string;
+  group: string;
+  description: string;
+  needsMonth?: boolean;
+  run: (ctx: ReportContext) => { columns: ExportColumn[]; rows: Array<Record<string, any>>; totals?: Record<string, any>; subtitle?: string };
+}
+
+function dateRange(ctx: ReportContext): { from: string; to: string } {
+  if (ctx.date) return { from: ctx.date, to: ctx.date };
+  if (ctx.year && ctx.month) {
+    const r = monthRange(ctx.year, ctx.month);
+    return { from: r.from, to: r.to };
+  }
+  return { from: ctx.from || todayISO(), to: ctx.to || ctx.from || todayISO() };
+}
+
+function attWhere(ctx: ReportContext, alias = 'a', empAlias = 'e'): { sql: string; params: Array<string | number> } {
+  const { from, to } = dateRange(ctx);
+  const where = [`${alias}.work_date >= ?`, `${alias}.work_date <= ?`];
+  const params: Array<string | number> = [from, to];
+  if (ctx.departmentId) {
+    where.push(`${empAlias}.department_id = ?`);
+    params.push(ctx.departmentId);
+  }
+  if (ctx.branchId) {
+    where.push(`${empAlias}.branch_id = ?`);
+    params.push(ctx.branchId);
+  }
+  if (ctx.employeeId) {
+    where.push(`${alias}.employee_id = ?`);
+    params.push(ctx.employeeId);
+  }
+  if (ctx.status) {
+    where.push(`${alias}.status_code = ?`);
+    params.push(ctx.status);
+  }
+  const scope = employeeScope(ctx.user, empAlias);
+  if (scope.sql) {
+    where.push(scope.sql.replace(/^\s*AND\s*/, ''));
+    params.push(...scope.params);
+  }
+  return { sql: where.join(' AND '), params };
+}
+
+const hhmm = (v: string | null) => (v ? v.slice(11, 16) : '');
+const otHours = (m: number) => hoursLabel(m || 0);
+
+const detailColumns: ExportColumn[] = [
+  { key: 'empCode', header: 'Employee Code' },
+  { key: 'employeeName', header: 'Employee Name', width: 24 },
+  { key: 'branch', header: 'Branch' },
+  { key: 'department', header: 'Department' },
+  { key: 'designation', header: 'Designation' },
+  { key: 'shift', header: 'Shift' },
+  { key: 'workDate', header: 'Date' },
+  { key: 'bsDate', header: 'BS Date' },
+  { key: 'firstIn', header: 'First IN' },
+  { key: 'lastOut', header: 'Last OUT' },
+  { key: 'worked', header: 'Worked' },
+  { key: 'late', header: 'Late (min)' },
+  { key: 'early', header: 'Early (min)' },
+  { key: 'ot', header: 'OT' },
+  { key: 'status', header: 'Status' },
+  { key: 'stage', header: 'Approval' },
+  { key: 'remarks', header: 'Remarks', width: 26 },
+];
+
+function detailRows(ctx: ReportContext, extraWhere = '', extraParams: Array<string | number> = [], includeStage = true) {
+  const w = attWhere(ctx);
+  const where = [w.sql, extraWhere].filter(Boolean).join(' AND ');
+  const rows = all<any>(
+    `SELECT a.work_date, a.first_in, a.last_out, a.worked_minutes, a.ot_minutes, a.late_minutes, a.early_minutes,
+            a.status_code, a.remarks, COALESCE(r.stage,'draft') AS stage,
+            e.emp_code, e.name, e.designation, d.name AS department, b.name AS branch, s.name AS shift,
+            c.name AS status_name
+       FROM attendance_daily a
+       JOIN employees e ON e.id = a.employee_id
+       JOIN attendance_codes c ON c.code = a.status_code
+       LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN branches b ON b.id = e.branch_id
+       LEFT JOIN shifts s ON s.id = a.shift_id
+       LEFT JOIN recon_daily r ON r.employee_id = a.employee_id AND r.work_date = a.work_date
+      WHERE ${where}
+      ORDER BY a.work_date DESC, e.emp_code
+      LIMIT ?`,
+    ...w.params,
+    ...extraParams,
+    Math.min(20000, ctx.limit ?? 5000),
+  );
+  return rows.map((r) => ({
+    empCode: r.emp_code,
+    employeeName: r.name,
+    branch: r.branch ?? '',
+    department: r.department ?? '',
+    designation: r.designation ?? '',
+    shift: r.shift ?? '',
+    workDate: r.work_date,
+    bsDate: adToBs(r.work_date),
+    firstIn: hhmm(r.first_in),
+    lastOut: hhmm(r.last_out),
+    worked: hoursLabel(r.worked_minutes),
+    late: r.late_minutes || 0,
+    early: r.early_minutes || 0,
+    ot: otHours(r.ot_minutes),
+    status: r.status_code,
+    statusName: r.status_name,
+    stage: includeStage ? r.stage : '',
+    remarks: r.remarks ?? '',
+  }));
+}
+
+function sumBy(rows: Array<Record<string, any>>, key: string) {
+  return rows.reduce((acc, r) => acc + Number(r[key] ?? 0), 0);
+}
+
+export const REPORTS: ReportDefinition[] = [
+  {
+    id: 'daily_summary',
+    name: 'Daily Attendance Summary',
+    group: 'Daily',
+    description: 'Day-wise counts of present, absent, off, leave, late, early and overtime.',
+    run(ctx) {
+      const w = attWhere(ctx);
+      const rows = all<any>(
+        `SELECT a.work_date AS date,
+                COUNT(*) AS marked,
+                SUM(CASE WHEN c.is_present = 1 THEN 1 ELSE 0 END) AS present,
+                SUM(CASE WHEN a.status_code = 'A' THEN 1 ELSE 0 END) AS absent,
+                SUM(CASE WHEN a.status_code = 'WO' THEN 1 ELSE 0 END) AS weekly_off,
+                SUM(CASE WHEN a.status_code = 'PH' THEN 1 ELSE 0 END) AS holiday,
+                SUM(CASE WHEN a.status_code = 'PL' THEN 1 ELSE 0 END) AS paid_leave,
+                SUM(CASE WHEN a.status_code = 'UL' THEN 1 ELSE 0 END) AS unpaid_leave,
+                SUM(CASE WHEN a.status_code = 'MP' THEN 1 ELSE 0 END) AS missing,
+                SUM(CASE WHEN a.late_minutes > 0 THEN 1 ELSE 0 END) AS late,
+                SUM(CASE WHEN a.early_minutes > 0 THEN 1 ELSE 0 END) AS early,
+                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+           FROM attendance_daily a
+           JOIN employees e ON e.id = a.employee_id
+           JOIN attendance_codes c ON c.code = a.status_code
+          WHERE ${w.sql}
+          GROUP BY a.work_date ORDER BY a.work_date`,
+        ...w.params,
+      );
+      const out = rows.map((r) => ({
+        date: r.date,
+        bsDate: adToBs(r.date),
+        marked: r.marked,
+        present: r.present,
+        absent: r.absent,
+        weeklyOff: r.weekly_off,
+        holiday: r.holiday,
+        paidLeave: r.paid_leave,
+        unpaidLeave: r.unpaid_leave,
+        missing: r.missing,
+        late: r.late,
+        early: r.early,
+        ot: hoursLabel(r.ot_minutes),
+      }));
+      return {
+        columns: [
+          { key: 'date', header: 'Date' },
+          { key: 'bsDate', header: 'BS Date' },
+          { key: 'marked', header: 'Marked' },
+          { key: 'present', header: 'Present' },
+          { key: 'absent', header: 'Absent' },
+          { key: 'weeklyOff', header: 'Weekly Off' },
+          { key: 'holiday', header: 'Holiday' },
+          { key: 'paidLeave', header: 'Paid Leave' },
+          { key: 'unpaidLeave', header: 'Unpaid Leave' },
+          { key: 'missing', header: 'Missing Punch' },
+          { key: 'late', header: 'Late-In' },
+          { key: 'early', header: 'Early-Out' },
+          { key: 'ot', header: 'OT Hours' },
+        ],
+        rows: out,
+        totals: {
+          marked: out.reduce((a, b) => a + b.marked, 0),
+          present: out.reduce((a, b) => a + b.present, 0),
+          absent: out.reduce((a, b) => a + b.absent, 0),
+          late: out.reduce((a, b) => a + b.late, 0),
+          early: out.reduce((a, b) => a + b.early, 0),
+        },
+      };
+    },
+  },
+  {
+    id: 'daily_detail',
+    name: 'Daily Employee Attendance Detail',
+    group: 'Daily',
+    description: 'Employee-level attendance detail for the selected date or period.',
+    run(ctx) {
+      const rows = detailRows(ctx);
+      return { columns: detailColumns, rows, totals: { empCode: `${rows.length} record(s)` } };
+    },
+  },
+  {
+    id: 'department_attendance',
+    name: 'Department-wise Attendance',
+    group: 'Daily',
+    description: 'Attendance totals grouped by department.',
+    run(ctx) {
+      const w = attWhere(ctx);
+      const rows = all<any>(
+        `SELECT COALESCE(d.name,'(Unassigned)') AS department,
+                COUNT(DISTINCT e.id) AS employees, COUNT(*) AS marked,
+                SUM(CASE WHEN c.is_present = 1 THEN 1 ELSE 0 END) AS present,
+                SUM(CASE WHEN a.status_code='A' THEN 1 ELSE 0 END) AS absent,
+                SUM(CASE WHEN a.status_code='WO' THEN 1 ELSE 0 END) AS weekly_off,
+                SUM(CASE WHEN a.status_code='PH' THEN 1 ELSE 0 END) AS holiday,
+                SUM(CASE WHEN a.late_minutes>0 THEN 1 ELSE 0 END) AS late,
+                SUM(CASE WHEN a.early_minutes>0 THEN 1 ELSE 0 END) AS early,
+                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+           FROM attendance_daily a
+           JOIN employees e ON e.id=a.employee_id
+           JOIN attendance_codes c ON c.code=a.status_code
+           LEFT JOIN departments d ON d.id=e.department_id
+          WHERE ${w.sql}
+          GROUP BY d.id ORDER BY department`,
+        ...w.params,
+      );
+      return {
+        columns: [
+          { key: 'department', header: 'Department' },
+          { key: 'employees', header: 'Employees' },
+          { key: 'marked', header: 'Marked Days' },
+          { key: 'present', header: 'Present' },
+          { key: 'absent', header: 'Absent' },
+          { key: 'weeklyOff', header: 'Weekly Off' },
+          { key: 'holiday', header: 'Holiday' },
+          { key: 'late', header: 'Late-In' },
+          { key: 'early', header: 'Early-Out' },
+          { key: 'ot', header: 'OT Hours' },
+        ],
+        rows: rows.map((r) => ({
+          department: r.department,
+          employees: r.employees,
+          marked: r.marked,
+          present: r.present,
+          absent: r.absent,
+          weeklyOff: r.weekly_off,
+          holiday: r.holiday,
+          late: r.late,
+          early: r.early,
+          ot: hoursLabel(r.ot_minutes),
+        })),
+      };
+    },
+  },
+  {
+    id: 'branch_attendance',
+    name: 'Branch-wise Attendance',
+    group: 'Daily',
+    description: 'Attendance totals grouped by branch/location.',
+    run(ctx) {
+      const w = attWhere(ctx);
+      const rows = all<any>(
+        `SELECT COALESCE(b.name,'(Unassigned)') AS branch, COUNT(DISTINCT e.id) AS employees, COUNT(*) AS marked,
+                SUM(CASE WHEN c.is_present=1 THEN 1 ELSE 0 END) AS present,
+                SUM(CASE WHEN a.status_code='A' THEN 1 ELSE 0 END) AS absent,
+                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+           FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
+           JOIN attendance_codes c ON c.code=a.status_code
+           LEFT JOIN branches b ON b.id=e.branch_id
+          WHERE ${w.sql} GROUP BY b.id ORDER BY branch`,
+        ...w.params,
+      );
+      return {
+        columns: [
+          { key: 'branch', header: 'Branch' },
+          { key: 'employees', header: 'Employees' },
+          { key: 'marked', header: 'Marked Days' },
+          { key: 'present', header: 'Present' },
+          { key: 'absent', header: 'Absent' },
+          { key: 'ot', header: 'OT Hours' },
+        ],
+        rows: rows.map((r) => ({ ...r, ot: hoursLabel(r.ot_minutes) })),
+      };
+    },
+  },
+  {
+    id: 'late_in',
+    name: 'Late-In Analysis',
+    group: 'Exceptions',
+    description: 'Employees who arrived after the shift grace period.',
+    run(ctx) {
+      const rows = detailRows(ctx, 'a.late_minutes > 0');
+      return { columns: detailColumns, rows, totals: { empCode: `${rows.length} late record(s)` } };
+    },
+  },
+  {
+    id: 'early_out',
+    name: 'Early-Out Analysis',
+    group: 'Exceptions',
+    description: 'Employees who left before the end of shift.',
+    run(ctx) {
+      const rows = detailRows(ctx, 'a.early_minutes > 0');
+      return { columns: detailColumns, rows };
+    },
+  },
+  {
+    id: 'missing_punch',
+    name: 'Missing Punch Report',
+    group: 'Exceptions',
+    description: 'Days with only one biometric punch recorded.',
+    run(ctx) {
+      const rows = detailRows(ctx, `a.status_code = 'MP'`);
+      return { columns: detailColumns, rows };
+    },
+  },
+  {
+    id: 'absent',
+    name: 'Absent Employee Report',
+    group: 'Exceptions',
+    description: 'Absent employees without leave or force attendance.',
+    run(ctx) {
+      const rows = detailRows(ctx, `a.status_code = 'A'`);
+      return { columns: detailColumns, rows };
+    },
+  },
+  {
+    id: 'force_attendance',
+    name: 'Force Attendance Report',
+    group: 'Exceptions',
+    description: 'Attendance granted through force attendance requests.',
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const rows = all<any>(
+        `SELECT f.work_date, e.emp_code, e.name, d.name AS department, f.in_time, f.out_time, f.status, f.reason,
+                f.requested_at, f.decided_at, ru.full_name AS requested_by, du.full_name AS decided_by
+           FROM force_attendance f
+           JOIN employees e ON e.id=f.employee_id
+           LEFT JOIN departments d ON d.id=e.department_id
+           LEFT JOIN users ru ON ru.id=f.requested_by
+           LEFT JOIN users du ON du.id=f.decided_by
+          WHERE f.work_date >= ? AND f.work_date <= ?
+          ORDER BY f.work_date DESC, e.emp_code`,
+        from,
+        to,
+      );
+      return {
+        columns: [
+          { key: 'workDate', header: 'Date' },
+          { key: 'empCode', header: 'Employee Code' },
+          { key: 'employeeName', header: 'Employee Name' },
+          { key: 'department', header: 'Department' },
+          { key: 'inTime', header: 'IN' },
+          { key: 'outTime', header: 'OUT' },
+          { key: 'status', header: 'Status' },
+          { key: 'reason', header: 'Reason', width: 28 },
+          { key: 'requestedBy', header: 'Requested By' },
+          { key: 'decidedBy', header: 'Decided By' },
+        ],
+        rows: rows.map((r) => ({
+          workDate: r.work_date,
+          empCode: r.emp_code,
+          employeeName: r.name,
+          department: r.department ?? '',
+          inTime: r.in_time ?? '',
+          outTime: r.out_time ?? '',
+          status: r.status,
+          reason: r.reason,
+          requestedBy: r.requested_by ?? '',
+          decidedBy: r.decided_by ?? '',
+        })),
+      };
+    },
+  },
+  {
+    id: 'supervisor_pending',
+    name: 'Supervisor Pending Approval',
+    group: 'Workflow',
+    description: 'Draft days awaiting supervisor review.',
+    run(ctx) {
+      const rows = detailRows(ctx, `COALESCE(r.stage,'draft') = 'draft'`);
+      return { columns: detailColumns, rows };
+    },
+  },
+  {
+    id: 'hod_pending',
+    name: 'HOD Pending Approval',
+    group: 'Workflow',
+    description: 'Days approved by supervisor and awaiting HOD.',
+    run(ctx) {
+      const rows = detailRows(ctx, `r.stage = 'supervisor'`);
+      return { columns: detailColumns, rows };
+    },
+  },
+  {
+    id: 'employee_monthly',
+    name: 'Employee-wise Monthly Attendance',
+    group: 'Monthly',
+    description: 'Monthly attendance totals for every employee.',
+    needsMonth: true,
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const w = attWhere(ctx);
+      const rows = all<any>(
+        `SELECT e.emp_code, e.name, d.name AS department, s.name AS shift,
+                SUM(CASE WHEN c.is_present=1 THEN 1 ELSE 0 END) AS present,
+                SUM(CASE WHEN a.status_code='A' THEN 1 ELSE 0 END) AS absent,
+                SUM(CASE WHEN a.status_code='WO' THEN 1 ELSE 0 END) AS weekly_off,
+                SUM(CASE WHEN a.status_code='PH' THEN 1 ELSE 0 END) AS holiday,
+                SUM(CASE WHEN a.status_code='PL' THEN 1 ELSE 0 END) AS paid_leave,
+                SUM(CASE WHEN a.status_code='UL' THEN 1 ELSE 0 END) AS unpaid_leave,
+                SUM(CASE WHEN a.status_code='MP' THEN 1 ELSE 0 END) AS missing,
+                SUM(CASE WHEN a.late_minutes>0 THEN 1 ELSE 0 END) AS late,
+                SUM(CASE WHEN a.early_minutes>0 THEN 1 ELSE 0 END) AS early,
+                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes,
+                COALESCE(SUM(c.paid_factor),0) AS paid_days
+           FROM attendance_daily a
+           JOIN employees e ON e.id=a.employee_id
+           JOIN attendance_codes c ON c.code=a.status_code
+           LEFT JOIN departments d ON d.id=e.department_id
+           LEFT JOIN shifts s ON s.id=e.shift_id
+          WHERE ${w.sql}
+          GROUP BY e.id ORDER BY d.name, e.emp_code`,
+        ...w.params,
+      );
+      void from;
+      void to;
+      return {
+        columns: [
+          { key: 'empCode', header: 'Employee Code' },
+          { key: 'employeeName', header: 'Employee Name' },
+          { key: 'department', header: 'Department' },
+          { key: 'shift', header: 'Shift' },
+          { key: 'present', header: 'Present' },
+          { key: 'absent', header: 'Absent' },
+          { key: 'weeklyOff', header: 'Weekly Off' },
+          { key: 'holiday', header: 'Holiday' },
+          { key: 'paidLeave', header: 'Paid Leave' },
+          { key: 'unpaidLeave', header: 'Unpaid Leave' },
+          { key: 'missing', header: 'Missing Punch' },
+          { key: 'late', header: 'Late-In' },
+          { key: 'early', header: 'Early-Out' },
+          { key: 'ot', header: 'OT Hours' },
+          { key: 'paidDays', header: 'Paid Days' },
+        ],
+        rows: rows.map((r) => ({
+          empCode: r.emp_code,
+          employeeName: r.name,
+          department: r.department ?? '',
+          shift: r.shift ?? '',
+          present: r.present,
+          absent: r.absent,
+          weeklyOff: r.weekly_off,
+          holiday: r.holiday,
+          paidLeave: r.paid_leave,
+          unpaidLeave: r.unpaid_leave,
+          missing: r.missing,
+          late: r.late,
+          early: r.early,
+          ot: hoursLabel(r.ot_minutes),
+          paidDays: Math.round(r.paid_days * 100) / 100,
+        })),
+      };
+    },
+  },
+  {
+    id: 'department_muster',
+    name: 'Department-wise Monthly Muster',
+    group: 'Monthly',
+    description: 'Monthly muster totals per department.',
+    needsMonth: true,
+    run(ctx) {
+      const w = attWhere(ctx);
+      const rows = all<any>(
+        `SELECT COALESCE(d.name,'(Unassigned)') AS department, COUNT(DISTINCT e.id) AS employees,
+                SUM(CASE WHEN c.is_present=1 THEN 1 ELSE 0 END) AS present,
+                SUM(CASE WHEN a.status_code='A' THEN 1 ELSE 0 END) AS absent,
+                SUM(CASE WHEN a.status_code='WO' THEN 1 ELSE 0 END) AS weekly_off,
+                SUM(CASE WHEN a.status_code='PH' THEN 1 ELSE 0 END) AS holiday,
+                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes,
+                COALESCE(SUM(c.paid_factor),0) AS paid_days
+           FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
+           JOIN attendance_codes c ON c.code=a.status_code
+           LEFT JOIN departments d ON d.id=e.department_id
+          WHERE ${w.sql} GROUP BY d.id ORDER BY department`,
+        ...w.params,
+      );
+      return {
+        columns: [
+          { key: 'department', header: 'Department' },
+          { key: 'employees', header: 'Employees' },
+          { key: 'present', header: 'Present' },
+          { key: 'absent', header: 'Absent' },
+          { key: 'weeklyOff', header: 'Weekly Off' },
+          { key: 'holiday', header: 'Holiday' },
+          { key: 'ot', header: 'OT Hours' },
+          { key: 'paidDays', header: 'Paid Days' },
+        ],
+        rows: rows.map((r) => ({ ...r, ot: hoursLabel(r.ot_minutes), paidDays: Math.round(r.paid_days * 100) / 100 })),
+      };
+    },
+  },
+  {
+    id: 'overtime',
+    name: 'Monthly Overtime Summary',
+    group: 'Monthly',
+    description: 'Overtime hours and amount of overtime days per employee.',
+    needsMonth: true,
+    run(ctx) {
+      const w = attWhere(ctx);
+      const rows = all<any>(
+        `SELECT e.emp_code, e.name, d.name AS department, s.name AS shift,
+                COUNT(*) AS ot_days, COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+           FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
+           LEFT JOIN departments d ON d.id=e.department_id
+           LEFT JOIN shifts s ON s.id=e.shift_id
+          WHERE ${w.sql} AND a.ot_minutes > 0
+          GROUP BY e.id ORDER BY ot_minutes DESC`,
+        ...w.params,
+      );
+      return {
+        columns: [
+          { key: 'empCode', header: 'Employee Code' },
+          { key: 'employeeName', header: 'Employee Name' },
+          { key: 'department', header: 'Department' },
+          { key: 'shift', header: 'Shift' },
+          { key: 'otDays', header: 'OT Days' },
+          { key: 'ot', header: 'Total OT Hours' },
+        ],
+        rows: rows.map((r) => ({ ...r, ot: hoursLabel(r.ot_minutes) })),
+        totals: { empCode: `${rows.length} employee(s)`, otDays: sumBy(rows, 'ot_days'), ot: hoursLabel(sumBy(rows, 'ot_minutes')) },
+      };
+    },
+  },
+  {
+    id: 'device_sync',
+    name: 'Biometric Device Synchronization Report',
+    group: 'System',
+    description: 'Synchronisation history with fetched, inserted and duplicate counts.',
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const rows = all<any>(
+        `SELECT l.started_at, l.finished_at, l.status, l.trigger_type, l.fetched, l.inserted, l.duplicates, l.failed, l.unmatched,
+                l.message, d.name AS device, d.serial_number, d.location, d.protocol
+           FROM device_sync_logs l JOIN devices d ON d.id=l.device_id
+          WHERE date(l.started_at) >= ? AND date(l.started_at) <= ?
+          ORDER BY l.id DESC LIMIT 5000`,
+        from,
+        to,
+      );
+      return {
+        columns: [
+          { key: 'startedAt', header: 'Started' },
+          { key: 'device', header: 'Device' },
+          { key: 'serial', header: 'Serial' },
+          { key: 'protocol', header: 'Mode' },
+          { key: 'trigger', header: 'Trigger' },
+          { key: 'status', header: 'Status' },
+          { key: 'fetched', header: 'Fetched' },
+          { key: 'inserted', header: 'New' },
+          { key: 'duplicates', header: 'Duplicates' },
+          { key: 'failed', header: 'Failed' },
+          { key: 'message', header: 'Message', width: 34 },
+        ],
+        rows: rows.map((r) => ({
+          startedAt: r.started_at,
+          device: r.device,
+          serial: r.serial_number,
+          protocol: r.protocol,
+          trigger: r.trigger_type,
+          status: r.status,
+          fetched: r.fetched,
+          inserted: r.inserted,
+          duplicates: r.duplicates,
+          failed: r.failed,
+          message: r.message ?? '',
+        })),
+      };
+    },
+  },
+  {
+    id: 'imports',
+    name: 'Import & Duplicate Skipped Report',
+    group: 'System',
+    description: 'Excel/CSV import batches with inserted, skipped and rejected counts.',
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const rows = all<any>(
+        `SELECT * FROM import_batches WHERE date(created_at) >= ? AND date(created_at) <= ? ORDER BY id DESC`,
+        from,
+        to,
+      );
+      return {
+        columns: [
+          { key: 'createdAt', header: 'Date' },
+          { key: 'kind', header: 'Type' },
+          { key: 'fileName', header: 'File', width: 26 },
+          { key: 'rows', header: 'Rows' },
+          { key: 'inserted', header: 'Inserted' },
+          { key: 'updated', header: 'Updated' },
+          { key: 'skipped', header: 'Duplicate/Skipped' },
+          { key: 'rejected', header: 'Rejected' },
+          { key: 'status', header: 'Status' },
+          { key: 'username', header: 'User' },
+        ],
+        rows: rows.map((r) => ({
+          createdAt: r.created_at,
+          kind: r.kind,
+          fileName: r.file_name,
+          rows: r.total_rows,
+          inserted: r.inserted,
+          updated: r.updated,
+          skipped: r.skipped,
+          rejected: r.rejected,
+          status: r.status,
+          username: r.username ?? '',
+        })),
+      };
+    },
+  },
+  {
+    id: 'corrections',
+    name: 'Attendance Correction History',
+    group: 'System',
+    description: 'Every manual attendance correction with reason and user.',
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const rows = all<any>(
+        `SELECT adj.created_at, adj.work_date, e.emp_code, e.name, adj.field, adj.old_value, adj.new_value, adj.reason, adj.username
+           FROM attendance_adjustments adj JOIN employees e ON e.id=adj.employee_id
+          WHERE adj.work_date >= ? AND adj.work_date <= ?
+          ORDER BY adj.id DESC LIMIT 5000`,
+        from,
+        to,
+      );
+      return {
+        columns: [
+          { key: 'createdAt', header: 'Changed At' },
+          { key: 'workDate', header: 'Attendance Date' },
+          { key: 'empCode', header: 'Employee Code' },
+          { key: 'employeeName', header: 'Employee Name' },
+          { key: 'field', header: 'Field' },
+          { key: 'oldValue', header: 'Old Value' },
+          { key: 'newValue', header: 'New Value' },
+          { key: 'reason', header: 'Reason', width: 30 },
+          { key: 'username', header: 'User' },
+        ],
+        rows: rows.map((r) => ({
+          createdAt: r.created_at,
+          workDate: r.work_date,
+          empCode: r.emp_code,
+          employeeName: r.name,
+          field: r.field,
+          oldValue: r.old_value ?? '',
+          newValue: r.new_value ?? '',
+          reason: r.reason,
+          username: r.username ?? '',
+        })),
+      };
+    },
+  },
+  {
+    id: 'user_activity',
+    name: 'User Activity & Audit Report',
+    group: 'System',
+    description: 'Audit trail of user actions across all modules.',
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const rows = all<any>(
+        `SELECT created_at, username, module, action, record_type, record_id, remarks, ip
+           FROM audit_logs WHERE date(created_at) >= ? AND date(created_at) <= ?
+          ORDER BY id DESC LIMIT 5000`,
+        from,
+        to,
+      );
+      return {
+        columns: [
+          { key: 'createdAt', header: 'Date/Time' },
+          { key: 'username', header: 'User' },
+          { key: 'module', header: 'Module' },
+          { key: 'action', header: 'Action' },
+          { key: 'recordType', header: 'Record Type' },
+          { key: 'recordId', header: 'Record' },
+          { key: 'remarks', header: 'Remarks', width: 34 },
+          { key: 'ip', header: 'IP' },
+        ],
+        rows: rows.map((r) => ({
+          createdAt: r.created_at,
+          username: r.username ?? '',
+          module: r.module,
+          action: r.action,
+          recordType: r.record_type ?? '',
+          recordId: r.record_id ?? '',
+          remarks: r.remarks ?? '',
+          ip: r.ip ?? '',
+        })),
+      };
+    },
+  },
+];
+
+export function reportCatalog() {
+  return REPORTS.map((r) => ({ id: r.id, name: r.name, group: r.group, description: r.description, needsMonth: !!r.needsMonth }));
+}
+
+export function runReport(id: string, ctx: ReportContext) {
+  const def = REPORTS.find((r) => r.id === id);
+  if (!def) throw new Error(`Unknown report: ${id}`);
+  const result = def.run(ctx);
+  return { ...result, report: { id: def.id, name: def.name, group: def.group } };
+}

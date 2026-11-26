@@ -1,0 +1,213 @@
+import { all, get } from '../db';
+import { employeeScope } from '../lib/scope';
+import { monthRange } from '../lib/dates';
+import type { AuthUser } from '../types';
+
+export interface MusterCell {
+  code: string;
+  late: boolean;
+  early: boolean;
+  ot: number;
+  name: string;
+  color: string;
+  paidFactor: number;
+  isPresent: number;
+}
+
+export interface MusterRow {
+  employeeId: number;
+  empCode: string;
+  name: string;
+  department: string;
+  designation: string;
+  section: string;
+  branch: string;
+  shift: string;
+  category: string;
+  status: string;
+  days: Record<string, MusterCell>;
+  totals: {
+    present: number;
+    absent: number;
+    weeklyOff: number;
+    holiday: number;
+    paidLeave: number;
+    unpaidLeave: number;
+    missingPunch: number;
+    halfDay: number;
+    forceAttendance: number;
+    otMinutes: number;
+    workedMinutes: number;
+    lateDays: number;
+    earlyDays: number;
+    paidDays: number;
+    markedDays: number;
+    counts: Record<string, number>;
+  };
+  remarks: string;
+}
+
+export interface MusterFilters {
+  year: number;
+  month: number;
+  branchId?: number;
+  departmentId?: number;
+  employeeId?: number;
+  shiftId?: number;
+}
+
+export function musterData(filters: MusterFilters, user?: AuthUser) {
+  const { from, to, days } = monthRange(filters.year, filters.month);
+  const codes = new Map<string, any>();
+  for (const c of all<any>('SELECT * FROM attendance_codes')) codes.set(c.code, c);
+
+  const where: string[] = ['1=1'];
+  const params: Array<string | number> = [];
+  if (filters.branchId) {
+    where.push('e.branch_id = ?');
+    params.push(filters.branchId);
+  }
+  if (filters.departmentId) {
+    where.push('e.department_id = ?');
+    params.push(filters.departmentId);
+  }
+  if (filters.employeeId) {
+    where.push('e.id = ?');
+    params.push(filters.employeeId);
+  }
+  if (filters.shiftId) {
+    where.push('e.shift_id = ?');
+    params.push(filters.shiftId);
+  }
+  const scope = employeeScope(user, 'e');
+  if (scope.sql) {
+    where.push(scope.sql.replace(/^\s*AND\s*/, ''));
+    params.push(...scope.params);
+  }
+
+  const employees = all<any>(
+    `SELECT e.id, e.emp_code, e.name, e.designation, e.section, e.category, e.status,
+            d.name AS department, b.name AS branch, s.name AS shift, s.code AS shift_code
+       FROM employees e
+       LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN branches b ON b.id = e.branch_id
+       LEFT JOIN shifts s ON s.id = e.shift_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY d.name, e.emp_code`,
+    ...params,
+  );
+
+  const empIds = employees.map((e) => e.id);
+  const attendance = empIds.length
+    ? all<any>(
+        `SELECT employee_id, work_date, status_code, late_minutes, early_minutes, ot_minutes, worked_minutes
+           FROM attendance_daily
+          WHERE work_date >= ? AND work_date <= ?
+            AND employee_id IN (${empIds.map(() => '?').join(',')})`,
+        from,
+        to,
+        ...empIds,
+      )
+    : [];
+  const byEmp = new Map<number, any[]>();
+  for (const a of attendance) {
+    const list = byEmp.get(a.employee_id);
+    if (list) list.push(a);
+    else byEmp.set(a.employee_id, [a]);
+  }
+
+  const rows: MusterRow[] = employees.map((e) => {
+    const row: MusterRow = {
+      employeeId: e.id,
+      empCode: e.emp_code,
+      name: e.name,
+      department: e.department ?? '',
+      designation: e.designation ?? '',
+      section: e.section ?? '',
+      branch: e.branch ?? '',
+      shift: e.shift ?? e.shift_code ?? '',
+      category: e.category ?? '',
+      status: e.status,
+      days: {},
+      totals: {
+        present: 0,
+        absent: 0,
+        weeklyOff: 0,
+        holiday: 0,
+        paidLeave: 0,
+        unpaidLeave: 0,
+        missingPunch: 0,
+        halfDay: 0,
+        forceAttendance: 0,
+        otMinutes: 0,
+        workedMinutes: 0,
+        lateDays: 0,
+        earlyDays: 0,
+        paidDays: 0,
+        markedDays: 0,
+        counts: {},
+      },
+      remarks: '',
+    };
+    for (const a of byEmp.get(e.id) ?? []) {
+      const code = codes.get(a.status_code);
+      if (!code) continue;
+      row.days[a.work_date] = {
+        code: a.status_code,
+        name: code.name,
+        color: code.color,
+        paidFactor: Number(code.paid_factor ?? 1),
+        isPresent: code.is_present,
+        late: a.late_minutes > 0,
+        early: a.early_minutes > 0,
+        ot: a.ot_minutes,
+      };
+      row.totals.markedDays++;
+      row.totals.counts[a.status_code] = (row.totals.counts[a.status_code] ?? 0) + 1;
+      row.totals.paidDays += Number(code.paid_factor ?? 0);
+      row.totals.otMinutes += a.ot_minutes;
+      row.totals.workedMinutes += a.worked_minutes;
+      if (a.late_minutes > 0) row.totals.lateDays++;
+      if (a.early_minutes > 0) row.totals.earlyDays++;
+      if (code.category === 'present' && a.status_code === 'HD') row.totals.halfDay++;
+      else if (code.is_present) row.totals.present++;
+      if (a.status_code === 'A') row.totals.absent++;
+      if (a.status_code === 'WO') row.totals.weeklyOff++;
+      if (a.status_code === 'PH') row.totals.holiday++;
+      if (a.status_code === 'PL') row.totals.paidLeave++;
+      if (a.status_code === 'UL') row.totals.unpaidLeave++;
+      if (a.status_code === 'MP') row.totals.missingPunch++;
+      if (a.status_code === 'FA') row.totals.forceAttendance++;
+    }
+    row.totals.paidDays = Math.round(row.totals.paidDays * 100) / 100;
+    return row;
+  });
+
+  const totals = rows.reduce(
+    (acc, r) => {
+      acc.present += r.totals.present;
+      acc.absent += r.totals.absent;
+      acc.otMinutes += r.totals.otMinutes;
+      acc.paidDays += r.totals.paidDays;
+      return acc;
+    },
+    { present: 0, absent: 0, otMinutes: 0, paidDays: 0 },
+  );
+
+  return {
+    from,
+    to,
+    days,
+    rows,
+    totals,
+    codes: [...codes.values()],
+    signatories: (() => {
+      const s = get<{ value: string }>("SELECT value FROM settings WHERE key = 'muster_signatories'");
+      try {
+        return JSON.parse(s?.value ?? '{}');
+      } catch {
+        return {};
+      }
+    })(),
+  };
+}

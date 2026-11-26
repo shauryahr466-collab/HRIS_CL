@@ -1,0 +1,220 @@
+import { Router } from 'express';
+import { all, get, run, tx } from '../db';
+import { requireAuth, requirePermission } from '../auth';
+import { ah, badRequest, notFound, optStr, paging, str } from '../lib/http';
+import { audit } from '../lib/audit';
+import { addDays, eachDate, isDateString, todayISO } from '../lib/dates';
+import { broadcast } from '../realtime';
+
+const router = Router();
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+// ------------------------------------------------------------------ shift master
+router.get('/shifts', requirePermission('shifts', 'view'), ah((_req, res) => {
+  const rows = all(
+    `SELECT s.*, (SELECT COUNT(*) FROM employees e WHERE e.shift_id = s.id) AS employee_count
+       FROM shifts s ORDER BY s.name`,
+  );
+  res.json({ rows });
+}));
+
+function validateShift(body: any) {
+  const code = str(body?.code, 20).toUpperCase();
+  const name = str(body?.name, 80);
+  const startTime = str(body?.startTime, 5);
+  const endTime = str(body?.endTime, 5);
+  if (!code || !name) throw badRequest('Shift code and name are required');
+  if (!TIME_RE.test(startTime) || !TIME_RE.test(endTime)) throw badRequest('Start and end time must be in HH:MM 24-hour format');
+  const minHours = Number(body?.minHours ?? 8);
+  const halfDay = Number(body?.halfDayHours ?? 4);
+  if (!(minHours > 0) || !(halfDay > 0) || halfDay > minHours) throw badRequest('Working hours configuration is invalid');
+  const weeklyOffs = Array.isArray(body?.weeklyOffs)
+    ? body.weeklyOffs.map(Number).filter((n: number) => n >= 0 && n <= 6).join(',')
+    : str(body?.weeklyOffs, 20);
+  return {
+    code, name, startTime, endTime,
+    breakMinutes: Math.max(0, Number(body?.breakMinutes ?? 0)),
+    minHours, halfDay,
+    graceLate: Math.max(0, Number(body?.graceLate ?? 15)),
+    graceEarly: Math.max(0, Number(body?.graceEarly ?? 0)),
+    isOvernight: body?.isOvernight ? 1 : endTime <= startTime ? 1 : 0,
+    otAfter: Math.max(0, Number(body?.otAfter ?? 30)),
+    otEligible: body?.otEligible === false ? 0 : 1,
+    weeklyOffs: weeklyOffs || '6',
+    inBuffer: Math.max(0, Math.min(720, Number(body?.inBuffer ?? 360))),
+    outBuffer: Math.max(0, Math.min(720, Number(body?.outBuffer ?? 240))),
+    isActive: body?.isActive === false ? 0 : 1,
+  };
+}
+
+router.post('/shifts', requirePermission('shifts', 'create'), ah((req, res) => {
+  const v = validateShift(req.body);
+  if (get('SELECT id FROM shifts WHERE code = ? COLLATE NOCASE', v.code)) throw badRequest('Shift code already exists');
+  const result = run(
+    `INSERT INTO shifts (code, name, start_time, end_time, break_minutes, min_hours, half_day_hours, grace_late_min, grace_early_min, is_overnight, ot_after_minutes, ot_eligible, weekly_offs, in_buffer_minutes, out_buffer_minutes, is_active)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    v.code, v.name, v.startTime, v.endTime, v.breakMinutes, v.minHours, v.halfDay, v.graceLate, v.graceEarly, v.isOvernight, v.otAfter, v.otEligible, v.weeklyOffs, v.inBuffer, v.outBuffer, v.isActive,
+  );
+  audit(req, { module: 'shifts', action: 'create', recordType: 'shift', recordId: result.lastInsertRowid, after: v });
+  res.status(201).json({ id: result.lastInsertRowid });
+}));
+
+router.put('/shifts/:id', requirePermission('shifts', 'edit'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const before = get<any>('SELECT * FROM shifts WHERE id = ?', id);
+  if (!before) throw notFound('Shift not found');
+  const v = validateShift({
+    ...before,
+    code: req.body?.code ?? before.code,
+    name: req.body?.name ?? before.name,
+    startTime: req.body?.startTime ?? before.start_time,
+    endTime: req.body?.endTime ?? before.end_time,
+    breakMinutes: req.body?.breakMinutes ?? before.break_minutes,
+    minHours: req.body?.minHours ?? before.min_hours,
+    halfDayHours: req.body?.halfDayHours ?? before.half_day_hours,
+    graceLate: req.body?.graceLate ?? before.grace_late_min,
+    graceEarly: req.body?.graceEarly ?? before.grace_early_min,
+    isOvernight: req.body?.isOvernight ?? before.is_overnight,
+    otAfter: req.body?.otAfter ?? before.ot_after_minutes,
+    otEligible: req.body?.otEligible ?? before.ot_eligible,
+    weeklyOffs: req.body?.weeklyOffs ?? before.weekly_offs,
+    inBuffer: req.body?.inBuffer ?? before.in_buffer_minutes,
+    outBuffer: req.body?.outBuffer ?? before.out_buffer_minutes,
+    isActive: req.body?.isActive ?? before.is_active,
+  });
+  run(
+    `UPDATE shifts SET code=?, name=?, start_time=?, end_time=?, break_minutes=?, min_hours=?, half_day_hours=?, grace_late_min=?,
+       grace_early_min=?, is_overnight=?, ot_after_minutes=?, ot_eligible=?, weekly_offs=?, in_buffer_minutes=?, out_buffer_minutes=?, is_active=?, updated_at=datetime('now') WHERE id=?`,
+    v.code, v.name, v.startTime, v.endTime, v.breakMinutes, v.minHours, v.halfDay, v.graceLate, v.graceEarly, v.isOvernight, v.otAfter, v.otEligible, v.weeklyOffs, v.inBuffer, v.outBuffer, v.isActive, id,
+  );
+  audit(req, { module: 'shifts', action: 'edit', recordType: 'shift', recordId: id, before, after: v });
+  res.json({ ok: true });
+}));
+
+router.delete('/shifts/:id', requirePermission('shifts', 'delete'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const shift = get<any>('SELECT * FROM shifts WHERE id = ?', id);
+  if (!shift) throw notFound('Shift not found');
+  const used = get<{ c: number }>('SELECT COUNT(*) AS c FROM employees WHERE shift_id = ?', id)?.c ?? 0;
+  const roster = get<{ c: number }>('SELECT COUNT(*) AS c FROM roster WHERE shift_id = ?', id)?.c ?? 0;
+  if (used || roster) throw badRequest('This shift is assigned to employees or roster days. Deactivate it instead of deleting.');
+  run('DELETE FROM shifts WHERE id = ?', id);
+  audit(req, { module: 'shifts', action: 'delete', recordType: 'shift', recordId: id, before: shift });
+  res.json({ ok: true });
+}));
+
+// ------------------------------------------------------------------ roster
+router.get('/roster', requirePermission('roster', 'view'), ah((req, res) => {
+  const from = isDateString(req.query.from) ? String(req.query.from) : todayISO();
+  const to = isDateString(req.query.to) ? String(req.query.to) : addDays(from, 6);
+  if (from > to) throw badRequest('Invalid date range');
+  const where = ['r.date >= ?', 'r.date <= ?'];
+  const params: Array<string | number> = [from, to];
+  if (req.query.departmentId) { where.push('e.department_id = ?'); params.push(Number(req.query.departmentId)); }
+  if (req.query.branchId) { where.push('e.branch_id = ?'); params.push(Number(req.query.branchId)); }
+  if (req.query.shiftId) { where.push('r.shift_id = ?'); params.push(Number(req.query.shiftId)); }
+  if (req.query.employeeId) { where.push('r.employee_id = ?'); params.push(Number(req.query.employeeId)); }
+  const rows = all(
+    `SELECT r.*, e.emp_code, e.name AS employee_name, d.name AS department, s.code AS shift_code, s.name AS shift_name,
+            s.start_time, s.end_time
+       FROM roster r JOIN employees e ON e.id = r.employee_id
+       LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN shifts s ON s.id = r.shift_id
+      WHERE ${where.join(' AND ')} ORDER BY r.date, e.emp_code LIMIT 5000`,
+    ...params,
+  );
+  res.json({ rows, from, to });
+}));
+
+router.post('/roster', requirePermission('roster', 'create'), ah((req, res) => {
+  const employeeId = Number(req.body?.employeeId);
+  const date = str(req.body?.date, 10);
+  const shiftId = req.body?.shiftId ? Number(req.body.shiftId) : null;
+  if (!employeeId || !isDateString(date)) throw badRequest('Employee and date are required');
+  if (!get('SELECT id FROM employees WHERE id = ?', employeeId)) throw badRequest('Employee not found');
+  if (shiftId && !get('SELECT id FROM shifts WHERE id = ?', shiftId)) throw badRequest('Shift not found');
+  const isWeekOff = req.body?.isWeekOff ? 1 : 0;
+  const existing = get<any>('SELECT * FROM roster WHERE employee_id = ? AND date = ?', employeeId, date);
+  if (existing) {
+    if (!req.body?.confirm) throw badRequest('A roster entry already exists for this employee and date. Confirm to replace it.');
+    run('UPDATE roster SET shift_id = ?, is_week_off = ?, note = ?, updated_at = datetime(\'now\') WHERE id = ?', shiftId, isWeekOff, optStr(req.body?.note, 200), existing.id);
+    audit(req, { module: 'roster', action: 'edit', recordType: 'roster', recordId: existing.id, before: existing, after: { shiftId, isWeekOff } });
+  } else {
+    const result = run('INSERT INTO roster (employee_id, date, shift_id, is_week_off, note, created_by) VALUES (?, ?, ?, ?, ?, ?)', employeeId, date, shiftId, isWeekOff, optStr(req.body?.note, 200), req.user!.id);
+    audit(req, { module: 'roster', action: 'create', recordType: 'roster', recordId: result.lastInsertRowid, after: { employeeId, date, shiftId, isWeekOff } });
+  }
+  broadcast('roster.updated', { date });
+  res.json({ ok: true });
+}));
+
+router.post('/roster/bulk', requirePermission('roster', 'create'), ah((req, res) => {
+  const employeeIds: number[] = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.map(Number) : [];
+  const from = str(req.body?.from, 10);
+  const to = str(req.body?.to, 10);
+  const shiftId = Number(req.body?.shiftId);
+  if (!employeeIds.length) throw badRequest('Select at least one employee');
+  if (!isDateString(from) || !isDateString(to) || from > to) throw badRequest('Invalid date range');
+  if (!shiftId || !get('SELECT id FROM shifts WHERE id = ?', shiftId)) throw badRequest('Select a valid shift');
+  const dates = eachDate(from, to).slice(0, 120);
+  const skipWeekOffs = !!req.body?.skipExisting;
+  let inserted = 0;
+  let updated = 0;
+  let skipped = 0;
+  tx(() => {
+    for (const employeeId of employeeIds) {
+      if (!get('SELECT id FROM employees WHERE id = ?', employeeId)) continue;
+      for (const date of dates) {
+        const existing = get<any>('SELECT id FROM roster WHERE employee_id = ? AND date = ?', employeeId, date);
+        if (existing) {
+          if (skipWeekOffs) { skipped++; continue; }
+          run('UPDATE roster SET shift_id = ?, is_week_off = 0, updated_at = datetime(\'now\') WHERE id = ?', shiftId, existing.id);
+          updated++;
+        } else {
+          run('INSERT INTO roster (employee_id, date, shift_id, is_week_off, created_by) VALUES (?, ?, ?, 0, ?)', employeeId, date, shiftId, req.user!.id);
+          inserted++;
+        }
+      }
+    }
+  });
+  audit(req, { module: 'roster', action: 'bulk_assign', after: { employeeIds: employeeIds.length, from, to, shiftId, inserted, updated, skipped } });
+  broadcast('roster.updated', { from, to });
+  res.json({ ok: true, inserted, updated, skipped, days: dates.length });
+}));
+
+router.delete('/roster/:id', requirePermission('roster', 'delete'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const row = get<any>('SELECT * FROM roster WHERE id = ?', id);
+  if (!row) throw notFound('Roster entry not found');
+  run('DELETE FROM roster WHERE id = ?', id);
+  audit(req, { module: 'roster', action: 'delete', recordType: 'roster', recordId: id, before: row });
+  res.json({ ok: true });
+}));
+
+// ------------------------------------------------------------------ holidays
+router.get('/holidays', requireAuth, ah((req, res) => {
+  const year = Number(req.query.year) || new Date().getFullYear();
+  res.json({ rows: all('SELECT * FROM holidays WHERE date >= ? AND date <= ? ORDER BY date', `${year}-01-01`, `${year}-12-31`) });
+}));
+
+router.post('/holidays', requirePermission('shifts', 'create'), ah((req, res) => {
+  const date = str(req.body?.date, 10);
+  const name = str(req.body?.name, 120);
+  if (!isDateString(date)) throw badRequest('A valid holiday date is required');
+  if (!name) throw badRequest('Holiday name is required');
+  if (get('SELECT id FROM holidays WHERE date = ?', date)) throw badRequest('A holiday already exists on this date');
+  const result = run('INSERT INTO holidays (date, name, type, is_paid) VALUES (?, ?, ?, ?)', date, name, str(req.body?.type, 20) || 'public', req.body?.isPaid === false ? 0 : 1);
+  audit(req, { module: 'shifts', action: 'create_holiday', recordType: 'holiday', recordId: result.lastInsertRowid, after: { date, name } });
+  res.status(201).json({ id: result.lastInsertRowid });
+}));
+
+router.delete('/holidays/:id', requirePermission('shifts', 'delete'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const row = get<any>('SELECT * FROM holidays WHERE id = ?', id);
+  if (!row) throw notFound('Holiday not found');
+  run('DELETE FROM holidays WHERE id = ?', id);
+  audit(req, { module: 'shifts', action: 'delete_holiday', recordType: 'holiday', recordId: id, before: row });
+  res.json({ ok: true });
+}));
+
+export default router;

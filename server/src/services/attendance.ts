@@ -1,0 +1,389 @@
+import { all, get, run, tx } from '../db';
+import { settingsMap } from '../db/seed';
+import { addDays, todayISO } from '../lib/dates';
+import { broadcast } from '../realtime';
+
+export interface ShiftRow {
+  id: number;
+  code: string;
+  name: string;
+  start_time: string;
+  end_time: string;
+  break_minutes: number;
+  min_hours: number;
+  half_day_hours: number;
+  grace_late_min: number;
+  grace_early_min: number;
+  is_overnight: number;
+  ot_after_minutes: number;
+  ot_eligible: number;
+  weekly_offs: string;
+  in_buffer_minutes: number;
+  out_buffer_minutes: number;
+}
+
+export interface ProcessOptions {
+  from: string;
+  to: string;
+  employeeIds?: number[];
+  /** Recompute even rows that were manually corrected (Super Admin / admin tooling only). */
+  includeManual?: boolean;
+}
+
+export interface ProcessSummary {
+  dates: string[];
+  employees: number;
+  created: number;
+  updated: number;
+  skippedLocked: number;
+  skippedManual: number;
+}
+
+interface PunchRow {
+  id: number;
+  employee_id: number;
+  punch_time: string;
+  punch_date: string;
+}
+
+interface Instance {
+  date: string;
+  shift: ShiftRow;
+  start: Date;
+  end: Date;
+  punches: PunchRow[];
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+export function localDateTime(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function shiftInstance(shift: ShiftRow, date: string): { start: Date; end: Date } {
+  const [sh, sm] = shift.start_time.split(':').map(Number);
+  const [eh, em] = shift.end_time.split(':').map(Number);
+  const [y, m, d] = date.split('-').map(Number);
+  const start = new Date(y, m - 1, d, sh, sm, 0, 0);
+  const end = new Date(y, m - 1, d, eh, em, 0, 0);
+  if (end <= start) end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+
+function instanceSpanMinutes(shift: ShiftRow): number {
+  const a = shift.start_time.split(':').map(Number);
+  const b = shift.end_time.split(':').map(Number);
+  let mins = b[0] * 60 + b[1] - (a[0] * 60 + a[1]);
+  if (mins <= 0) mins += 24 * 60;
+  return mins;
+}
+
+function getEmployeePunches(from: string, to: string, employeeIds?: number[]): Map<number, PunchRow[]> {
+  const params: Array<string | number> = [addDays(from, -1), addDays(to, 2)];
+  let sql = `SELECT id, employee_id, punch_time, punch_date FROM raw_punches
+             WHERE employee_id IS NOT NULL AND punch_date >= ? AND punch_date <= ?`;
+  if (employeeIds && employeeIds.length) {
+    sql += ` AND employee_id IN (${employeeIds.map(() => '?').join(',')})`;
+    params.push(...employeeIds);
+  }
+  sql += ' ORDER BY employee_id, punch_time';
+  const map = new Map<number, PunchRow[]>();
+  for (const row of all<PunchRow>(sql, ...params)) {
+    const list = map.get(row.employee_id);
+    if (list) list.push(row);
+    else map.set(row.employee_id, [row]);
+  }
+  return map;
+}
+
+interface LeaveRange {
+  employee_id: number;
+  from_date: string;
+  to_date: string;
+  is_paid: number;
+}
+
+/**
+ * Core attendance engine: raw punches + shift/roster + leave + force attendance
+ * => one immutable-until-corrected daily attendance row per employee per date.
+ */
+export function processAttendance(opts: ProcessOptions): ProcessSummary {
+  const settings = settingsMap();
+  const shifts = new Map<number, ShiftRow>();
+  for (const s of all<ShiftRow>('SELECT * FROM shifts WHERE is_active = 1')) shifts.set(s.id, s);
+  const defaultShift = shifts.values().next().value as ShiftRow | undefined;
+  if (!defaultShift) throw new Error('No active shift is configured. Create a shift in Shift Master first.');
+
+  const params: Array<string | number> = [opts.to, opts.from];
+  let empSql = `SELECT id, shift_id, doj, dol, status, ot_eligible FROM employees WHERE status = 'active' AND (doj IS NULL OR doj <= ?) AND (dol IS NULL OR dol >= ?)`;
+  if (opts.employeeIds && opts.employeeIds.length) {
+    empSql += ` AND id IN (${opts.employeeIds.map(() => '?').join(',')})`;
+    params.push(...opts.employeeIds);
+  }
+  const employees = all<{ id: number; shift_id: number | null; doj: string | null; dol: string | null; ot_eligible: number | null }>(empSql, ...params);
+  const employeeIds = employees.map((e) => e.id);
+
+  const punchesByEmp = getEmployeePunches(opts.from, opts.to, employeeIds);
+
+  const holidays = new Map<string, { name: string }>();
+  for (const h of all<{ date: string; name: string }>(
+    'SELECT date, name FROM holidays WHERE date >= ? AND date <= ?',
+    opts.from,
+    opts.to,
+  )) holidays.set(h.date, h);
+
+  const roster = new Map<string, { shift_id: number | null; is_week_off: number }>();
+  for (const r of all<{ employee_id: number; date: string; shift_id: number | null; is_week_off: number }>(
+    'SELECT employee_id, date, shift_id, is_week_off FROM roster WHERE date >= ? AND date <= ?',
+    opts.from,
+    opts.to,
+  )) roster.set(`${r.employee_id}|${r.date}`, { shift_id: r.shift_id, is_week_off: r.is_week_off });
+
+  const leaves: LeaveRange[] = all(
+    `SELECT l.employee_id, l.from_date, l.to_date, lt.is_paid
+       FROM leaves l JOIN leave_types lt ON lt.id = l.leave_type_id
+      WHERE l.status = 'approved' AND l.to_date >= ? AND l.from_date <= ?`,
+    opts.from,
+    opts.to,
+  );
+  const leaveKey = new Map<string, LeaveRange>();
+  for (const lv of leaves) {
+    for (let d = lv.from_date < opts.from ? opts.from : lv.from_date; d <= (lv.to_date > opts.to ? opts.to : lv.to_date); d = addDays(d, 1)) {
+      leaveKey.set(`${lv.employee_id}|${d}`, lv);
+    }
+  }
+
+  const force = new Map<string, { in_time: string | null; out_time: string | null; status_code: string }>();
+  for (const f of all<{ employee_id: number; work_date: string; in_time: string | null; out_time: string | null; status_code: string }>(
+    `SELECT employee_id, work_date, in_time, out_time, status_code FROM force_attendance
+      WHERE status = 'approved' AND work_date >= ? AND work_date <= ?`,
+    opts.from,
+    opts.to,
+  )) force.set(`${f.employee_id}|${f.work_date}`, { in_time: f.in_time, out_time: f.out_time, status_code: f.status_code });
+
+  const existing = new Map<string, { is_manual: number; is_locked: number }>();
+  for (const row of all<{ employee_id: number; work_date: string; is_manual: number; is_locked: number }>(
+    `SELECT employee_id, work_date, is_manual, is_locked FROM attendance_daily WHERE work_date >= ? AND work_date <= ?`,
+    opts.from,
+    opts.to,
+  )) existing.set(`${row.employee_id}|${row.work_date}`, { is_manual: row.is_manual, is_locked: row.is_locked });
+
+  const dates: string[] = [];
+  for (let d = opts.from; d <= opts.to; d = addDays(d, 1)) dates.push(d);
+  const now = new Date();
+  const summary: ProcessSummary = { dates, employees: employees.length, created: 0, updated: 0, skippedLocked: 0, skippedManual: 0 };
+
+  tx(() => {
+    for (const emp of employees) {
+      const punches = punchesByEmp.get(emp.id) ?? [];
+      const instances: Instance[] = [];
+      for (const date of [addDays(opts.from, -1), ...dates, addDays(opts.to, 1)]) {
+        const r = roster.get(`${emp.id}|${date}`);
+        const shift = (r?.shift_id && shifts.get(r.shift_id)) || (emp.shift_id && shifts.get(emp.shift_id)) || defaultShift;
+        if (!shift) continue;
+        const { start, end } = shiftInstance(shift, date);
+        instances.push({ date, shift, start, end, punches: [] });
+      }
+      // Assign each punch to the shift instance that starts closest to it (avoids double counting).
+      for (const p of punches) {
+        const t = new Date(p.punch_time.replace(' ', 'T')).getTime();
+        let best: Instance | null = null;
+        let bestScore = Infinity;
+        for (const inst of instances) {
+          // Buffers come from the shift master (e.g. Day 120/240, GN 60/60, C 120/420).
+          const winStart = inst.start.getTime() - (inst.shift.in_buffer_minutes ?? 360) * 60_000;
+          const winEnd = inst.end.getTime() + (inst.shift.out_buffer_minutes ?? 240) * 60_000;
+          if (t < winStart || t > winEnd) continue;
+          const score = Math.abs(t - inst.start.getTime());
+          if (score < bestScore) {
+            best = inst;
+            bestScore = score;
+          }
+        }
+        if (best) best.punches.push(p);
+      }
+
+      for (const inst of instances) {
+        if (inst.date < opts.from || inst.date > opts.to) continue;
+        const key = `${emp.id}|${inst.date}`;
+        const prev = existing.get(key);
+        if (prev?.is_locked) {
+          summary.skippedLocked++;
+          continue;
+        }
+        if (prev?.is_manual && !opts.includeManual) {
+          summary.skippedManual++;
+          continue;
+        }
+
+        const r = roster.get(key);
+        const shift = inst.shift;
+        const weekday = inst.start.getDay();
+        const offDays = String(shift.weekly_offs || '')
+          .split(',')
+          .filter((x) => x !== '')
+          .map(Number);
+        const isWeekOff = r?.is_week_off === 1 || offDays.includes(weekday);
+        const holiday = holidays.get(inst.date);
+        const leave = leaveKey.get(key);
+        const frc = force.get(key);
+
+        const ps = inst.punches.slice().sort((a, b) => a.punch_time.localeCompare(b.punch_time));
+        const firstIn = ps.length ? ps[0].punch_time : null;
+        const lastOut = ps.length > 1 ? ps[ps.length - 1].punch_time : null;
+        const inDate = firstIn ? new Date(firstIn.replace(' ', 'T')) : null;
+        const outDate = lastOut ? new Date(lastOut.replace(' ', 'T')) : null;
+        const fullSpan = instanceSpanMinutes(shift);
+        const expectedWork = Math.max(0, fullSpan - shift.break_minutes);
+        const graceLate = shift.grace_late_min ?? Number(settings.default_grace_late ?? 15);
+        const graceEarly = shift.grace_early_min ?? Number(settings.default_grace_early ?? 0);
+
+        let worked = 0;
+        if (inDate && outDate) {
+          worked = Math.round((outDate.getTime() - inDate.getTime()) / 60000) - shift.break_minutes;
+        } else if (inDate && frc?.out_time) {
+          const o = new Date(`${inst.date}T${frc.out_time.length > 5 ? frc.out_time : `${frc.out_time}:00`}`);
+          if (o > inDate) worked = Math.round((o.getTime() - inDate.getTime()) / 60000) - shift.break_minutes;
+        }
+        worked = Math.max(0, worked);
+
+        let late = 0;
+        if (inDate) {
+          late = Math.max(0, Math.round((inDate.getTime() - inst.start.getTime()) / 60000) - graceLate);
+        }
+        let early = 0;
+        const shiftEnded = now >= inst.end;
+        if (outDate && shiftEnded) {
+          early = Math.max(0, Math.round((inst.end.getTime() - outDate.getTime()) / 60000) - graceEarly);
+        }
+
+        const otThreshold = shift.ot_after_minutes ?? 0;
+        let ot = 0;
+        const otAllowed = shift.ot_eligible && emp.ot_eligible !== 0;
+        if (otAllowed && worked > expectedWork) {
+          const extra = worked - expectedWork;
+          if (extra >= otThreshold) ot = extra;
+        }
+
+        const minMinutes = Math.round(shift.min_hours * 60);
+        const halfMinutes = Math.round(shift.half_day_hours * 60);
+
+        let status: string;
+        let remarks: string | null = null;
+
+        if (holiday) {
+          if (worked >= halfMinutes) {
+            status = settings.holiday_work_status || 'PPH';
+            ot = Math.max(ot, worked);
+            remarks = `Worked on public holiday (${holiday.name})`;
+          } else {
+            status = 'PH';
+            ot = 0;
+            remarks = holiday.name;
+          }
+        } else if (isWeekOff) {
+          if (worked >= halfMinutes) {
+            status = settings.work_on_weekly_off_status || 'PWO';
+            ot = Math.max(ot, worked);
+            remarks = 'Worked on weekly off';
+          } else {
+            status = 'WO';
+            ot = 0;
+          }
+        } else if (ps.length === 0 && frc) {
+          status = frc.status_code || 'FA';
+          remarks = 'Approved force attendance';
+          if (frc.in_time && frc.out_time) {
+            const a = new Date(`${inst.date}T${frc.in_time}:00`);
+            const b = new Date(`${inst.date}T${frc.out_time}:00`);
+            if (b > a) worked = Math.round((b.getTime() - a.getTime()) / 60000);
+          }
+        } else if (leave && ps.length === 0) {
+          status = leave.is_paid ? 'L' : 'UL';
+          remarks = 'Approved leave';
+        } else if (ps.length === 0) {
+          if (inst.date > todayISO()) continue;
+          if (!shiftEnded && inst.date === todayISO()) continue;
+          status = 'A';
+        } else if (ps.length === 1) {
+          // Company codes: MD = missed OUT (arrived, never punched out),
+          // MI = missed IN (only an exit punch), SPF = single ambiguous punch.
+          const punchTime = new Date(ps[0].punch_time.replace(' ', 'T')).getTime();
+          const fromStart = punchTime - inst.start.getTime();
+          const fromEnd = inst.end.getTime() - punchTime;
+          if (fromStart <= (inst.end.getTime() - inst.start.getTime()) * 0.35) {
+            status = 'MD';
+            remarks = 'Only IN punch recorded — missed OUT';
+          } else if (fromEnd <= (inst.end.getTime() - inst.start.getTime()) * 0.35) {
+            status = 'MI';
+            remarks = 'Only OUT punch recorded — missed IN';
+          } else {
+            status = 'SPF';
+            remarks = 'Single punch recorded — requires HR verification';
+          }
+        } else if (worked < halfMinutes) {
+          status = 'HD';
+          remarks = `Worked ${worked} minutes`;
+        } else if (worked < minMinutes) {
+          status = 'HD';
+          remarks = `Worked ${worked} minutes (less than full shift)`;
+        } else {
+          status = ot > 0 ? 'P+OT' : 'P';
+        }
+
+        if (leave && ps.length > 0) remarks = remarks ?? 'Present on approved leave day';
+        if (late > 0) remarks = `${remarks ? remarks + '; ' : ''}Late by ${late} min`;
+        if (early > 0) remarks = `${remarks ? remarks + '; ' : ''}Early out ${early} min`;
+
+        const res = run(
+          `INSERT INTO attendance_daily
+            (employee_id, work_date, shift_id, status_code, first_in, last_out, worked_minutes, ot_minutes, late_minutes, early_minutes, punch_count, is_manual, is_force, remarks, source, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'auto', datetime('now'))
+           ON CONFLICT(employee_id, work_date) DO UPDATE SET
+             shift_id = excluded.shift_id,
+             status_code = excluded.status_code,
+             first_in = excluded.first_in,
+             last_out = excluded.last_out,
+             worked_minutes = excluded.worked_minutes,
+             ot_minutes = excluded.ot_minutes,
+             late_minutes = excluded.late_minutes,
+             early_minutes = excluded.early_minutes,
+             punch_count = excluded.punch_count,
+             remarks = excluded.remarks,
+             source = 'auto',
+             updated_at = datetime('now')
+           WHERE attendance_daily.is_manual = 0 AND attendance_daily.is_locked = 0`,
+          emp.id,
+          inst.date,
+          shift.id,
+          status,
+          firstIn,
+          lastOut,
+          worked,
+          ot,
+          late,
+          early,
+          ps.length,
+          frc ? 1 : 0,
+          remarks,
+        );
+
+        run(
+          `INSERT OR IGNORE INTO recon_daily (employee_id, work_date, stage) VALUES (?, ?, 'draft')`,
+          emp.id,
+          inst.date,
+        );
+        if (prev) summary.updated++;
+        else summary.created++;
+        void res;
+      }
+    }
+  });
+
+  broadcast('attendance.processed', { from: opts.from, to: opts.to, created: summary.created, updated: summary.updated });
+  return summary;
+}
+
+export function attendanceCodes() {
+  return all('SELECT * FROM attendance_codes WHERE is_active = 1 ORDER BY sort_order, code');
+}

@@ -1,0 +1,275 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { all, get, run } from '../db';
+import { requireAuth, requirePermission } from '../auth';
+import { ah, badRequest, notFound, paging, str } from '../lib/http';
+import { audit } from '../lib/audit';
+import { IMPORT_KINDS, autoMap, commitImport, parseWorkbook, previewImport, storeUploadedFile } from '../services/importEngine';
+import { sendPdf, sendWorkbook, type ExportColumn } from '../services/export';
+import { hoursLabel, isDateString, todayISO } from '../lib/dates';
+import { employeeScope } from '../lib/scope';
+import { listRecon } from '../services/recon';
+import { addDays } from '../lib/dates';
+
+const router = Router();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+router.get('/import/kinds', requirePermission('import_export', 'view'), ah((_req, res) => {
+  res.json({ kinds: Object.values(IMPORT_KINDS).map(({ key, label, description, fields }) => ({ key, label, description, fields })) });
+}));
+
+router.post('/import/preview', requirePermission('import_export', 'import'), upload.single('file'), ah(async (req, res) => {
+  if (!req.file) throw badRequest('Select an Excel or CSV file to upload');
+  const kind = str(req.body?.kind, 30);
+  if (!IMPORT_KINDS[kind]) throw badRequest('Select the type of data you are importing');
+  let mapping: Record<string, number | null> | undefined;
+  if (req.body?.mapping) {
+    try {
+      mapping = JSON.parse(req.body.mapping);
+    } catch {
+      throw badRequest('Invalid column mapping');
+    }
+  }
+  const result = await previewImport(req.file.buffer, req.file.originalname, kind, mapping, req.body?.sheet || undefined);
+  res.json(result);
+}));
+
+router.post('/import/preview-sheet', requirePermission('import_export', 'import'), upload.single('file'), ah(async (req, res) => {
+  if (!req.file) throw badRequest('Select an Excel or CSV file to upload');
+  const parsed = await parseWorkbook(req.file.buffer, req.file.originalname, req.body?.sheet || undefined);
+  const kind = str(req.body?.kind, 30);
+  const { hash } = storeUploadedFile(req.file.buffer, req.file.originalname);
+  res.json({
+    fileHash: hash,
+    fileName: req.file.originalname,
+    sheets: parsed.sheets,
+    sheetName: parsed.sheetName,
+    headers: parsed.headers,
+    sampleRows: parsed.rows.slice(0, 15),
+    mapping: kind ? autoMap(parsed.headers, kind) : {},
+    totalRows: parsed.rows.length,
+  });
+}));
+
+router.post('/import/commit', requirePermission('import_export', 'import'), ah((req, res) => {
+  const fileHash = str(req.body?.fileHash, 64);
+  const kind = str(req.body?.kind, 30);
+  if (!fileHash || !kind) throw badRequest('fileHash and kind are required');
+  const mapping = req.body?.mapping;
+  if (!mapping || typeof mapping !== 'object') throw badRequest('Column mapping is required');
+  const result = commitImport(
+    {
+      fileHash,
+      kind,
+      mapping,
+      options: {
+        policy: req.body?.policy === 'skip_existing' ? 'skip_existing' : 'update',
+        templateId: req.body?.templateId ? Number(req.body.templateId) : undefined,
+        fileName: str(req.body?.fileName, 200) || undefined,
+      },
+    },
+    req.user!,
+    req.ip,
+  );
+  res.json(result);
+}));
+
+router.get('/import/batches', requirePermission('import_export', 'view'), ah((req, res) => {
+  const pg = paging(req, 25, 200);
+  const rows = all(
+    `SELECT id, kind, file_name, total_rows, inserted, updated, skipped, rejected, status, username, created_at, finished_at
+       FROM import_batches ORDER BY id DESC LIMIT ? OFFSET ?`,
+    pg.limit, pg.offset,
+  );
+  const total = get<{ c: number }>('SELECT COUNT(*) AS c FROM import_batches')?.c ?? 0;
+  res.json({ rows, total, page: pg.page, pageSize: pg.pageSize });
+}));
+
+router.get('/import/batches/:id', requirePermission('import_export', 'view'), ah((req, res) => {
+  const row = get<any>('SELECT * FROM import_batches WHERE id = ?', Number(req.params.id));
+  if (!row) throw notFound('Import batch not found');
+  let errors: any[] = [];
+  try {
+    errors = row.error_json ? JSON.parse(row.error_json) : [];
+  } catch {
+    errors = [];
+  }
+  res.json({ batch: { ...row, error_json: undefined }, errors });
+}));
+
+router.get('/import/templates', requirePermission('import_export', 'view'), ah((_req, res) => {
+  res.json({ rows: all('SELECT * FROM import_templates ORDER BY name') });
+}));
+
+router.post('/import/templates', requirePermission('import_export', 'configure'), ah((req, res) => {
+  const name = str(req.body?.name, 120);
+  const kind = str(req.body?.kind, 30);
+  const mapping = req.body?.mapping;
+  if (!name || !kind || !mapping) throw badRequest('Template name, type and mapping are required');
+  if (!IMPORT_KINDS[kind]) throw badRequest('Unknown import type');
+  const existing = get<{ id: number }>('SELECT id FROM import_templates WHERE name = ? COLLATE NOCASE', name);
+  if (existing) {
+    run('UPDATE import_templates SET kind = ?, mapping_json = ?, updated_at = datetime(\'now\') WHERE id = ?', kind, JSON.stringify(mapping), existing.id);
+    audit(req, { module: 'import_export', action: 'update_template', recordType: 'import_template', recordId: existing.id, after: { name, kind } });
+    return res.json({ id: existing.id });
+  }
+  const result = run('INSERT INTO import_templates (name, kind, mapping_json, created_by) VALUES (?, ?, ?, ?)', name, kind, JSON.stringify(mapping), req.user!.id);
+  audit(req, { module: 'import_export', action: 'create_template', recordType: 'import_template', recordId: result.lastInsertRowid, after: { name, kind } });
+  res.status(201).json({ id: result.lastInsertRowid });
+}));
+
+router.delete('/import/templates/:id', requirePermission('import_export', 'configure'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const row = get<any>('SELECT * FROM import_templates WHERE id = ?', id);
+  if (!row) throw notFound('Template not found');
+  run('DELETE FROM import_templates WHERE id = ?', id);
+  audit(req, { module: 'import_export', action: 'delete_template', recordType: 'import_template', recordId: id, before: row });
+  res.json({ ok: true });
+}));
+
+// ------------------------------------------------------------------ exports
+router.get('/export/employees', requirePermission('employees', 'export'), ah(async (req, res) => {
+  const where: string[] = ['1=1'];
+  const params: Array<string | number> = [];
+  if (req.query.status) { where.push('e.status = ?'); params.push(str(req.query.status, 20)); }
+  if (req.query.departmentId) { where.push('e.department_id = ?'); params.push(Number(req.query.departmentId)); }
+  const scope = employeeScope(req.user, 'e');
+  if (scope.sql) { where.push(scope.sql.replace(/^\s*AND\s*/,'')); params.push(...scope.params); }
+  const rows = all<any>(
+    `SELECT e.emp_code, e.biometric_id, e.name, b.name AS branch, d.name AS department, e.section, e.designation,
+            e.grade, e.category, e.status, e.doj, e.dol, sup.name AS supervisor, hod.name AS hod, s.code AS shift,
+            e.phone, e.email, e.address, e.remarks
+       FROM employees e LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN branches b ON b.id=e.branch_id
+       LEFT JOIN shifts s ON s.id=e.shift_id LEFT JOIN employees sup ON sup.id=e.supervisor_id
+       LEFT JOIN employees hod ON hod.id=e.hod_id
+      WHERE ${where.join(' AND ')} ORDER BY e.emp_code`,
+    ...params,
+  );
+  const columns: ExportColumn[] = [
+    { key: 'emp_code', header: 'Employee Code' },
+    { key: 'biometric_id', header: 'Biometric ID' },
+    { key: 'name', header: 'Employee Name', width: 24 },
+    { key: 'branch', header: 'Branch' },
+    { key: 'department', header: 'Department' },
+    { key: 'section', header: 'Section' },
+    { key: 'designation', header: 'Designation' },
+    { key: 'grade', header: 'Grade' },
+    { key: 'category', header: 'Category' },
+    { key: 'status', header: 'Status' },
+    { key: 'doj', header: 'Date of Joining' },
+    { key: 'dol', header: 'Date of Leaving' },
+    { key: 'supervisor', header: 'Supervisor' },
+    { key: 'hod', header: 'HOD' },
+    { key: 'shift', header: 'Shift' },
+    { key: 'phone', header: 'Phone' },
+    { key: 'email', header: 'Email' },
+    { key: 'address', header: 'Address', width: 24 },
+    { key: 'remarks', header: 'Remarks', width: 20 },
+  ];
+  await sendWorkbook(res, `employees-${todayISO()}.xlsx`, {
+    sheetName: 'Employees',
+    title: 'Employee Master',
+    meta: [`Exported ${new Date().toLocaleString()} | ${rows.length} employee(s)`],
+    columns,
+    rows,
+  });
+  audit(req, { module: 'employees', action: 'export', after: { rows: rows.length } });
+}));
+
+router.get('/export/attendance', requirePermission('reconciliation', 'export'), ah(async (req, res) => {
+  const format = String(req.query.format ?? 'xlsx').toLowerCase();
+  const from = isDateString(req.query.from) ? String(req.query.from) : addDays(todayISO(), -7);
+  const to = isDateString(req.query.to) ? String(req.query.to) : todayISO();
+  const result = listRecon(
+    {
+      from,
+      to,
+      departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
+      branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+      status: req.query.status ? str(req.query.status, 4) : undefined,
+      limit: 20000,
+    },
+    req.user,
+  );
+  const columns: ExportColumn[] = [
+    { key: 'sn', header: 'SN', width: 5 },
+    { key: 'empCode', header: 'Employee Code' },
+    { key: 'employeeName', header: 'Employee Name', width: 24 },
+    { key: 'branch', header: 'Branch' },
+    { key: 'department', header: 'Department' },
+    { key: 'designation', header: 'Designation' },
+    { key: 'shift', header: 'Shift' },
+    { key: 'workDate', header: 'Date' },
+    { key: 'firstIn', header: 'First IN' },
+    { key: 'lastOut', header: 'Last OUT' },
+    { key: 'worked', header: 'Working Hours' },
+    { key: 'late', header: 'Late In' },
+    { key: 'early', header: 'Early Out' },
+    { key: 'ot', header: 'OT Hours' },
+    { key: 'status', header: 'Status' },
+    { key: 'stage', header: 'Approval' },
+    { key: 'remarks', header: 'Remarks', width: 26 },
+  ];
+  const rows = result.rows.map((r: any, i: number) => ({
+    sn: i + 1,
+    empCode: r.emp_code,
+    employeeName: r.employee_name,
+    branch: r.branch ?? '',
+    department: r.department ?? '',
+    designation: r.designation ?? '',
+    shift: r.shift ?? '',
+    workDate: r.work_date,
+    firstIn: r.first_in ? r.first_in.slice(11, 16) : '',
+    lastOut: r.last_out ? r.last_out.slice(11, 16) : '',
+    worked: hoursLabel(r.worked_minutes),
+    late: r.late_minutes || 0,
+    early: r.early_minutes || 0,
+    ot: hoursLabel(r.ot_minutes),
+    status: r.status_code,
+    stage: r.stage ?? 'draft',
+    remarks: r.remarks ?? '',
+  }));
+  const title = `Daily Attendance Reconciliation (${from} to ${to})`;
+  if (format === 'pdf') {
+    await sendPdf(res, `attendance-${from}-to-${to}.pdf`, { title, columns, rows, orientation: 'landscape' });
+  } else {
+    await sendWorkbook(res, `attendance-${from}-to-${to}.xlsx`, { sheetName: 'Attendance', title, columns, rows });
+  }
+  audit(req, { module: 'reconciliation', action: 'export', after: { rows: rows.length, format, from, to } });
+}));
+
+router.get('/export/raw-punches', requirePermission('biometric', 'export'), ah(async (req, res) => {
+  const from = isDateString(req.query.from) ? String(req.query.from) : todayISO();
+  const to = isDateString(req.query.to) ? String(req.query.to) : from;
+  const rows = all<any>(
+    `SELECT r.punch_time, r.device_user_id, e.emp_code, e.name AS employee_name, d.name AS device_name,
+            r.punch_type, r.verify_type, r.source
+       FROM raw_punches r LEFT JOIN employees e ON e.id=r.employee_id LEFT JOIN devices d ON d.id=r.device_id
+      WHERE r.punch_date >= ? AND r.punch_date <= ? ORDER BY r.punch_time LIMIT 100000`,
+    from, to,
+  );
+  await sendWorkbook(res, `biometric-punches-${from}-to-${to}.xlsx`, {
+    sheetName: 'Raw Punches',
+    title: 'Raw Biometric Punches (immutable source data)',
+    meta: [`Period: ${from} to ${to}`],
+    columns: [
+      { key: 'punch_time', header: 'Punch Date & Time', width: 20 },
+      { key: 'device_user_id', header: 'Device User ID' },
+      { key: 'emp_code', header: 'Employee Code' },
+      { key: 'employee_name', header: 'Employee Name', width: 24 },
+      { key: 'device_name', header: 'Device' },
+      { key: 'punch_type', header: 'Punch Type' },
+      { key: 'verify_type', header: 'Verify Type' },
+      { key: 'source', header: 'Source' },
+    ],
+    rows,
+  });
+  audit(req, { module: 'biometric', action: 'export', after: { rows: rows.length, from, to } });
+}));
+
+export default router;
