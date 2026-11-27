@@ -47,6 +47,25 @@ automatic sync.
 `failed`, records `last_error`, and leaves `last_sync_at` untouched. The dashboard shows the last
 verified time, so an unreachable terminal is visible instead of silently appearing healthy.
 
+## Automatic pull when someone signs in
+
+Every successful sign-in (any role) refreshes the enabled terminals in the background through
+`syncDevicesOnSignIn()` in `server/src/services/sync.ts`. The sign-in response is sent first, so an
+unreachable or switched-off terminal can never delay or fail a login.
+
+- One pull per terminal per `SIGNIN_SYNC_MIN_SECONDS` (default `60`; set `0` to pull on every sign-in).
+- Sequential, and never overlapping a manual sync or the scheduler for the same device.
+- Recorded in `device_sync_logs` with `trigger_type = 'login'`.
+- Only records that are not already stored are inserted (unique fingerprint on employee + punch
+timestamp), so a repeated pull of the same terminal adds nothing; new punches go straight to
+attendance processing and open screens refresh over the realtime channel.
+- PUSH/ADMS terminals are skipped: they deliver each punch to `/iclock/cdata` as it happens.
+
+The reader is the open-source `node-zklib` client (https://github.com/caobo171/node-zklib, pinned in
+`package.json`), which speaks the ZK binary protocol over TCP port 4370. The terminal's log download
+has no server-side "since" parameter, so the server filters the returned log against its stored
+checkpoint (last sync minus the overlap window) and skips anything already stored.
+
 ## Operational notes
 
 - Punch overlap defaults to 120 minutes; new devices whose clocks may drift can use a longer window.

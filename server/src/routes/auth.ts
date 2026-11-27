@@ -16,6 +16,7 @@ import { ah, badRequest, HttpError, str } from '../lib/http';
 import { audit } from '../lib/audit';
 import { APP_VERSION } from '../config';
 import { settingsMap } from '../db/seed';
+import { syncDevicesOnSignIn } from '../services/sync';
 
 const router = Router();
 
@@ -95,6 +96,11 @@ router.post('/login', ah((req, res) => {
     remarks: 'Successful login',
   });
   res.json({ user: userPayload(user.id) });
+  // Pull any new biometric punches as soon as someone signs in. This runs after
+  // the response is sent so an unreachable terminal never delays a sign-in.
+  setImmediate(() => {
+    syncDevicesOnSignIn().catch((err) => console.error('[signin-sync]', err));
+  });
 }));
 
 router.post('/logout', attachUser, ah((req, res) => {

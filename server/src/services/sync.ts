@@ -11,6 +11,9 @@ import { formatLocalDateTime } from './punches';
 
 const running = new Set<number>();
 
+/** A sign-in never pulls the same terminal again within this many seconds. */
+const SIGNIN_SYNC_MIN_SECONDS = Math.max(0, Number(process.env.SIGNIN_SYNC_MIN_SECONDS ?? 60) || 0);
+
 export interface SyncResult {
   deviceId: number;
   deviceName: string;
@@ -48,7 +51,7 @@ function checkpointSince(device: DeviceRow): string {
  * - commits the checkpoint ONLY after a successful transaction
  * - logs every run with counts and errors
  */
-export async function syncDevice(deviceId: number, trigger: 'manual' | 'auto' | 'push' = 'manual', user?: { id: number; username: string }, ip?: string): Promise<SyncResult> {
+export async function syncDevice(deviceId: number, trigger: 'manual' | 'auto' | 'push' | 'login' = 'manual', user?: { id: number; username: string }, ip?: string): Promise<SyncResult> {
   const device = getDevice(deviceId);
   if (!device) throw new Error('Device not found');
   const base: SyncResult = {
@@ -197,6 +200,37 @@ export async function syncDevice(deviceId: number, trigger: 'manual' | 'auto' | 
 
 export function isSyncing(deviceId: number): boolean {
   return running.has(deviceId);
+}
+
+/**
+ * Terminals that should be refreshed when a user signs in: every enabled pull
+ * device (not PUSH, which delivers its own punches), excluding one that is
+ * already syncing or was pulled less than SIGNIN_SYNC_MIN_SECONDS ago.
+ */
+export function devicesForSignInSync(): DeviceRow[] {
+  return all<DeviceRow>("SELECT * FROM devices WHERE is_enabled = 1 AND protocol <> 'push' ORDER BY id").filter((device) => {
+    if (running.has(device.id)) return false;
+    if (!device.last_sync_at) return true;
+    return Date.now() - new Date(device.last_sync_at).getTime() >= SIGNIN_SYNC_MIN_SECONDS * 1000;
+  });
+}
+
+/**
+ * Download new punches from every enabled terminal right after a successful
+ * sign-in. Only records that are not already in the database are stored; a
+ * repeated pull of the same device adds nothing. Runs in the background and
+ * never throws, so a switched-off terminal cannot block or fail a sign-in.
+ */
+export async function syncDevicesOnSignIn(): Promise<{ devices: number; inserted: number; results: SyncResult[] }> {
+  const results: SyncResult[] = [];
+  for (const device of devicesForSignInSync()) {
+    try {
+      results.push(await syncDevice(device.id, 'login'));
+    } catch (err: any) {
+      console.error(`[signin-sync] ${device.name} failed: ${err?.message ?? err}`);
+    }
+  }
+  return { devices: results.length, inserted: results.reduce((sum, r) => sum + r.inserted, 0), results };
 }
 
 export async function syncDueDevices(): Promise<SyncResult[]> {

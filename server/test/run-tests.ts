@@ -336,6 +336,36 @@ async function main() {
     assert.ok(log.message);
   });
 
+  await test('signing in pulls enabled terminals and stores only new punches', async () => {
+    const created = db.run(
+      `INSERT INTO devices (name, serial_number, protocol, ip, port, is_enabled, sync_interval_minutes, overlap_minutes, location)
+       VALUES ('Sign-in Simulator', 'TEST-SIGNIN-SIM', 'simulator', '127.0.0.1', 4370, 1, 5, 180, 'Test')`,
+    );
+    const deviceId = Number(created.lastInsertRowid);
+    const before = db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c;
+
+    const first = await sync.syncDevicesOnSignIn();
+    const run = first.results.find((r) => r.deviceId === deviceId);
+    assert.ok(run, 'the enabled terminal was not synced on sign-in');
+    assert.equal(run.status, 'success');
+    assert.ok(run.inserted > 0, 'no new punch was stored');
+    assert.equal(run.fetched, run.inserted + run.duplicates);
+    assert.ok(db.get<any>('SELECT COUNT(*) AS c FROM raw_punches').c > before);
+    const log = db.get<any>('SELECT trigger_type FROM device_sync_logs WHERE device_id = ? ORDER BY id DESC', deviceId);
+    assert.equal(log.trigger_type, 'login');
+
+    // A second sign-in straight away must not hit the same terminal again.
+    const throttled = await sync.syncDevicesOnSignIn();
+    assert.equal(throttled.results.find((r) => r.deviceId === deviceId), undefined);
+
+    // Re-read the same period: every record is skipped, nothing is duplicated.
+    db.run('UPDATE devices SET last_sync_at = ? WHERE id = ?', new Date(Date.now() - 89 * 86400000).toISOString(), deviceId);
+    const again = (await sync.syncDevicesOnSignIn()).results.find((r) => r.deviceId === deviceId);
+    assert.ok(again);
+    assert.equal(again.inserted, 0, 'an already stored punch was inserted again');
+    assert.ok(again.duplicates > 0, 'the repeated pull returned no records');
+  });
+
   console.log('\n[7] Audit trail integrity');
   await test('audit entries are written for critical actions and cannot be edited by users', () => {
     const actions = db.all<any>("SELECT DISTINCT action FROM audit_logs").map((r) => r.action);
