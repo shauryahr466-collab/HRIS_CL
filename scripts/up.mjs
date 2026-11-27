@@ -3,11 +3,15 @@
  * One-command launcher: `npm run up`
  *
  * Installs dependencies and builds only if they are missing, starts the backend
- * detached (logging to <DATA_DIR>/logs/server.log), waits for /api/health and
- * prints the URLs. If a healthy server is already listening it starts nothing.
+ * detached under the self-healing supervisor (scripts/serve.mjs, logging to
+ * <DATA_DIR>/logs/server.log), waits for /api/health and prints the URLs. If a
+ * healthy server is already listening it starts nothing.
  *
- * Stop the detached server with scripts\stop-server.bat (Windows) or by killing
- * the PID it prints.
+ * The supervisor restarts the backend if it stops and probes /api/health every
+ * 30s, which also keeps an idle preview panel's connection warm.
+ *
+ * Stop the detached server with `npm run down`, scripts\stop-server.bat (Windows)
+ * or by killing the PID it prints.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
@@ -76,15 +80,15 @@ if (await healthy()) {
 const logFile = path.join(dataDir, 'logs', 'server.log');
 mkdirSync(path.dirname(logFile), { recursive: true });
 
-console.log(`[up] Starting server on port ${port}; logging to ${logFile}`);
+console.log(`[up] Starting server on port ${port} (self-healing supervisor); logging to ${logFile}`);
 const logFd = openSync(logFile, 'a');
-const child = spawn(process.execPath, ['dist-server/index.js'], {
+const child = spawn(process.execPath, ['scripts/serve.mjs'], {
   cwd: root,
   detached: true,
   stdio: ['ignore', logFd, logFd],
 });
 child.unref();
-console.log(`[up] Server process started (pid ${child.pid}); stop it with scripts\\stop-server.bat.`);
+console.log(`[up] Supervisor started (pid ${child.pid}); it restarts the backend if it stops. Stop it with "npm run down".`);
 
 const startedAt = Date.now();
 while (Date.now() - startedAt < 60_000) {

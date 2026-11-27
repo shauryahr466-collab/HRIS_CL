@@ -51,26 +51,77 @@ npm run migrate
 npm run seed            # add --demo for sample data
 npm start               # http://localhost:3000
 npm test                # 24 automated acceptance tests
+npm run up              # self-healing detached start (+ heartbeat)
+npm run verify:preview  # end-to-end check of the running preview
 ```
 
 Development with hot reload: `npm run dev` (API on 3000, Vite on 5173).
 
 ## Bring the app back with one command
 
-If the browser preview drops while the server was idle, or the server PC restarted, run one command from the
-project folder:
+If the browser preview dropped, or the server PC restarted, run one command from the project folder:
 
 ```
 npm run up
 ```
 
 `npm run up` (`scripts/up.mjs`) is safe to run at any time: it installs dependencies only when `node_modules`
-is missing, rebuilds only when `dist/` or `dist-server/` is missing, starts the backend detached, waits for
-`/api/health`, and prints the local and LAN URLs. If a healthy server is already listening it starts nothing.
-The database is never touched, so no punches, attendance or settings are lost.
+is missing, rebuilds only when `dist/` or `dist-server/` is missing, starts the backend detached under the
+self-healing supervisor (`scripts/serve.mjs`), waits for `/api/health`, and prints the local and LAN URLs.
+If a healthy server is already listening it starts nothing. The database is never touched, so no punches,
+attendance or settings are lost.
 
-Logs go to `<DATA_DIR>/logs/server.log`. The detached server is stopped by `scripts\stop-server.bat` (or the
-printed process ID on Linux); `scripts\start-server.bat` still runs the server in a visible window instead.
+### Why the preview dropped while idle, and what keeps it up
+
+The server never crashed: `<DATA_DIR>/logs/server.log` only ever shows clean `SIGTERM` shutdowns, i.e. the
+host or terminal stopped the process, never an application error. Two things made that visible as a dead
+preview, and both are handled now:
+
+- **Idle connections.** Node closed an idle keep-alive socket after 5 seconds, so a preview panel, proxy or
+tunnel that reused a pooled socket failed to load until it was reloaded. The server now keeps sockets for
+65 seconds (`server.keepAliveTimeout`), longer than any intermediary's idle timeout.
+- **Nothing restarted the backend.** `npm run up` now launches `scripts/serve.mjs`, a supervisor that
+  restarts the backend within seconds if it exits or is killed, checks `/api/health` every 30 seconds, and
+  replaces a backend that stops answering. The heartbeat also keeps the preview's path warm, which is what
+  an idle proxy or preview panel needs to stay attached. The supervisor survives its terminal window being
+  closed (`SIGHUP` is ignored) and records its PID in `<DATA_DIR>/run/serve.pid`.
+
+If the whole machine or cloud sandbox was suspended, the processes are gone and no in-process supervisor can
+help; `npm run up` brings everything back in one command. On a normal server PC, keep the supervisor running
+and the preview will not need attention at all.
+
+Logs go to `<DATA_DIR>/logs/server.log`. Stop everything with `npm run down` (`scripts/down.mjs`, which stops
+the supervisor and its backend) or `scripts\stop-server.bat` (Windows). `scripts\start-server.bat` still runs
+the server in a visible window instead.
+
+## Prove the preview works in one command
+
+```
+npm run verify:preview
+```
+
+`npm run verify:preview` (`scripts/verify-preview.mjs`) is the end-to-end check used to accept the running
+app. It does not trust the port: it fetches the built `index.html` the way the preview panel does, loads every
+asset that page references, signs in as `hr` / `Demo@12345`, and then calls the API behind the Dashboard,
+Employees, Biometric, Reconciliation, Import, Settings, Shifts and Muster screens. It fails if any asset is not
+200, if the session cookie is missing, if the 15-minute late / 0-minute early-out grace policy is not in force,
+or if the answers do not come from the single central `attendance.db` (it fails when more than one `.db` file
+exists in the data folder). Every check prints `PASS`/`FAIL` and the exit code is non-zero on failure.
+
+Options (environment variables):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PREVIEW_BASE` | `http://127.0.0.1:3000` | Server under test |
+| `PREVIEW_HOST` | unset | Send this `Host` header, as a preview panel or reverse proxy would |
+| `PREVIEW_USER` / `PREVIEW_PASSWORD` | `hr` / `Demo@12345` | Account to sign in with |
+| `PORT`, `DATA_DIR` | as the server | Port and data folder to check |
+
+Example against the published preview hostname:
+
+```
+PREVIEW_HOST=my-preview.host.com npm run verify:preview
+```
 
 ## Where data lives
 

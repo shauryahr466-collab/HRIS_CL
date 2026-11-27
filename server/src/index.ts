@@ -106,6 +106,12 @@ app.use((err: any, req: express.Request, res: express.Response, _next: express.N
 });
 
 const server = http.createServer(app);
+// Browsers, preview panels and proxies pool idle connections. Node closes an idle
+// socket after 5s by default, so a pooled socket looks usable after the server has
+// already dropped it and an untouched preview tab fails to reconnect until it is
+// reloaded. Keep sockets open longer than any intermediary's idle timeout.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 attachRealtime(server);
 
 server.listen(PORT, HOST, () => {
