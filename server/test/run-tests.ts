@@ -358,8 +358,21 @@ async function main() {
     const throttled = await sync.syncDevicesOnSignIn();
     assert.equal(throttled.results.find((r) => r.deviceId === deviceId), undefined);
 
+    // A failed attempt is throttled as well, so an unreachable terminal cannot
+    // slow down every single sign-in.
+    const dead = db.run(
+      `INSERT INTO devices (name, serial_number, protocol, ip, port, is_enabled, sync_interval_minutes, location)
+       VALUES ('Sign-in Unreachable Terminal', 'TEST-SIGNIN-DEAD', 'pull', '127.0.0.1', 1, 1, 5, 'Test')`,
+    );
+    const deadId = Number(dead.lastInsertRowid);
+    const deadRun = (await sync.syncDevicesOnSignIn()).results.find((r) => r.deviceId === deadId);
+    assert.ok(deadRun, 'the enabled unreachable terminal was not attempted');
+    assert.equal(deadRun.status, 'failed');
+    const deadAgain = (await sync.syncDevicesOnSignIn()).results.find((r) => r.deviceId === deadId);
+    assert.equal(deadAgain, undefined, 'a failed terminal was retried on the next sign-in');
+
     // Re-read the same period: every record is skipped, nothing is duplicated.
-    db.run('UPDATE devices SET last_sync_at = ? WHERE id = ?', new Date(Date.now() - 89 * 86400000).toISOString(), deviceId);
+    db.run('UPDATE devices SET last_sync_at = ?, last_status_at = ? WHERE id = ?', new Date(Date.now() - 89 * 86400000).toISOString(), null, deviceId);
     const again = (await sync.syncDevicesOnSignIn()).results.find((r) => r.deviceId === deviceId);
     assert.ok(again);
     assert.equal(again.inserted, 0, 'an already stored punch was inserted again');

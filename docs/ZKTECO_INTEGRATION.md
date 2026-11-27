@@ -54,7 +54,9 @@ Every successful sign-in (any role) refreshes the enabled terminals in the backg
 unreachable or switched-off terminal can never delay or fail a login.
 
 - One pull per terminal per `SIGNIN_SYNC_MIN_SECONDS` (default `60`; set `0` to pull on every sign-in).
-- Sequential, and never overlapping a manual sync or the scheduler for the same device.
+Failed attempts count, so a switched-off terminal is retried at that interval rather than on every login.
+- One background pull at a time, sequential across terminals, and never overlapping a manual sync or
+the scheduler for the same device.
 - Recorded in `device_sync_logs` with `trigger_type = 'login'`.
 - Only records that are not already stored are inserted (unique fingerprint on employee + punch
 timestamp), so a repeated pull of the same terminal adds nothing; new punches go straight to

@@ -11,8 +11,18 @@ import { formatLocalDateTime } from './punches';
 
 const running = new Set<number>();
 
-/** A sign-in never pulls the same terminal again within this many seconds. */
-const SIGNIN_SYNC_MIN_SECONDS = Math.max(0, Number(process.env.SIGNIN_SYNC_MIN_SECONDS ?? 60) || 0);
+/**
+ * A sign-in does not touch the same terminal again within this many seconds.
+ * Failed attempts count too, so a switched-off terminal is retried periodically
+ * instead of on every login.
+ */
+const SIGNIN_SYNC_MIN_SECONDS = (() => {
+  const value = Number(process.env.SIGNIN_SYNC_MIN_SECONDS);
+  return Number.isFinite(value) && value >= 0 ? value : 60;
+})();
+
+/** One background sign-in pull at a time, so a slow terminal cannot stack up. */
+let signInSyncRunning = false;
 
 export interface SyncResult {
   deviceId: number;
@@ -203,32 +213,38 @@ export function isSyncing(deviceId: number): boolean {
 }
 
 /**
- * Terminals that should be refreshed when a user signs in: every enabled pull
- * device (not PUSH, which delivers its own punches), excluding one that is
- * already syncing or was pulled less than SIGNIN_SYNC_MIN_SECONDS ago.
- */
-export function devicesForSignInSync(): DeviceRow[] {
-  return all<DeviceRow>("SELECT * FROM devices WHERE is_enabled = 1 AND protocol <> 'push' ORDER BY id").filter((device) => {
-    if (running.has(device.id)) return false;
-    if (!device.last_sync_at) return true;
-    return Date.now() - new Date(device.last_sync_at).getTime() >= SIGNIN_SYNC_MIN_SECONDS * 1000;
-  });
-}
-
-/**
- * Download new punches from every enabled terminal right after a successful
- * sign-in. Only records that are not already in the database are stored; a
- * repeated pull of the same device adds nothing. Runs in the background and
- * never throws, so a switched-off terminal cannot block or fail a sign-in.
+ * Download new punches from enabled pull terminals right after a successful
+ * sign-in. PUSH terminals are skipped (they deliver their own punches), and a
+ * terminal is skipped when any earlier attempt - successful or failed, manual
+ * or automatic - is newer than SIGNIN_SYNC_MIN_SECONDS.
+ *
+ * Only records that are not already stored are inserted. This runs detached
+ * from the login response, one pull at a time, and never throws, so a slow or
+ * unreachable terminal cannot delay or fail a sign-in.
  */
 export async function syncDevicesOnSignIn(): Promise<{ devices: number; inserted: number; results: SyncResult[] }> {
   const results: SyncResult[] = [];
-  for (const device of devicesForSignInSync()) {
-    try {
-      results.push(await syncDevice(device.id, 'login'));
-    } catch (err: any) {
-      console.error(`[signin-sync] ${device.name} failed: ${err?.message ?? err}`);
+  if (signInSyncRunning) return { devices: 0, inserted: 0, results };
+  signInSyncRunning = true;
+  try {
+    const cutoff = new Date(Date.now() - SIGNIN_SYNC_MIN_SECONDS * 1000).toISOString();
+    const devices = all<DeviceRow>(
+      `SELECT id, name FROM devices
+        WHERE is_enabled = 1 AND protocol <> 'push'
+          AND (last_status_at IS NULL OR last_status_at <= ?)
+        ORDER BY id`,
+      cutoff,
+    );
+    for (const device of devices) {
+      if (running.has(device.id)) continue;
+      try {
+        results.push(await syncDevice(device.id, 'login'));
+      } catch (err: any) {
+        console.error(`[signin-sync] ${device.name} failed: ${err?.message ?? err}`);
+      }
     }
+  } finally {
+    signInSyncRunning = false;
   }
   return { devices: results.length, inserted: results.reduce((sum, r) => sum + r.inserted, 0), results };
 }
