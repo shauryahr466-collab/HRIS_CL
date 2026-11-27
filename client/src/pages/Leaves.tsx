@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { api, fmtDate, qs, today } from '../api';
+import { api, fmtDateTime, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Column, DataTable, Field, Input, Modal, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
@@ -47,9 +47,12 @@ export default function Leaves() {
     { key: 'from_date', header: 'From' },
     { key: 'to_date', header: 'To' },
     { key: 'days', header: 'Days', align: 'right' },
+    { key: 'created_at', header: 'Request Date', render: (r) => fmtDateTime(r.created_at) },
+    { key: 'requested_by_name', header: 'Requested By', render: (r) => r.requested_by_name ?? '—' },
     { key: 'status', header: 'Status', render: (r) => <span className={`badge tone-${r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}`}>{r.status}</span> },
     { key: 'reason', header: 'Reason', render: (r) => <span className="small">{r.reason ?? ''}</span> },
     { key: 'approved_by_name', header: 'Decided By', render: (r) => r.approved_by_name ?? '—' },
+    { key: 'approved_at', header: 'Approved / Decided On', render: (r) => (r.approved_at ? fmtDateTime(r.approved_at) : '—') },
     {
       key: 'actions',
       header: '',

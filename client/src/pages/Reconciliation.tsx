@@ -6,6 +6,22 @@ import {
   Button, Card, Column, DataTable, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StageBadge, StatCard, StatusBadge, TextArea, useToast,
 } from '../ui';
 
+const APPROVAL_STAGES = [
+  { label: 'Supervisor', nameKey: 'supervisor_name', atKey: 'supervisor_at' },
+  { label: 'HOD', nameKey: 'hod_name', atKey: 'hod_at' },
+  { label: 'HR', nameKey: 'hr_name', atKey: 'hr_at' },
+  { label: 'Finalized', nameKey: 'finalized_name', atKey: 'finalized_at' },
+] as const;
+
+/** Last completed approval step (who and when) on a reconciliation row. */
+function lastApproval(row: any): { label: string; name: string; at: string } | undefined {
+  let done: { label: string; name: string; at: string } | undefined;
+  for (const s of APPROVAL_STAGES) {
+    if (row[s.atKey]) done = { label: s.label, name: row[s.nameKey] ?? '', at: row[s.atKey] };
+  }
+  return done;
+}
+
 export default function Reconciliation() {
   const toast = useToast();
   const { has } = useAuth();
@@ -161,6 +177,16 @@ export default function Reconciliation() {
     { key: 'ot_minutes', header: 'OT', align: 'right', render: (r) => hours(r.ot_minutes) },
     { key: 'status_code', header: 'Status', render: (r) => <StatusBadge code={r.status_code} title={r.status} /> },
     { key: 'stage', header: 'Approval', render: (r) => <StageBadge stage={r.stage} /> },
+    {
+      key: 'approved_by',
+      header: 'Approved By / On',
+      render: (r) => {
+        const a = lastApproval(r);
+        return a ? (
+          <span className="small">{a.name || '—'}<br /><span className="muted">{fmtDateTime(a.at)}</span></span>
+        ) : <span className="muted">Pending</span>;
+      },
+    },
     { key: 'remarks', header: 'Remarks', render: (r) => <span className="small muted">{r.remarks || ''}{r.is_manual ? ' · manual' : ''}{r.is_force ? ' · force' : ''}</span> },
   ];
 
@@ -336,6 +362,24 @@ export default function Reconciliation() {
                 <dt>Remarks</dt><dd>{detail.remarks || '—'}</dd>
               </dl>
             )}
+
+            <div>
+              <h3>Approval record</h3>
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Stage</th><th>Approved by</th><th>Approved on</th></tr></thead>
+                  <tbody>
+                    {APPROVAL_STAGES.map((s) => (
+                      <tr key={s.label}>
+                        <td>{s.label}</td>
+                        <td>{detail[s.nameKey] ?? <span className="muted">Pending</span>}</td>
+                        <td className="nowrap">{detail[s.atKey] ? fmtDateTime(detail[s.atKey]) : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
 
             <div>
               <h3>Raw punches considered</h3>

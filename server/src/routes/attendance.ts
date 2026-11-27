@@ -271,10 +271,16 @@ router.get('/attendance/recon/:employeeId/:workDate', requirePermission('reconci
   const employeeId = Number(req.params.employeeId);
   const workDate = str(req.params.workDate, 10);
   const row = get<any>(
-    `SELECT a.*, e.emp_code, e.name, e.designation, d.name AS department, s.name AS shift, r.stage, r.is_locked
+    `SELECT a.*, e.emp_code, e.name, e.designation, d.name AS department, s.name AS shift, r.stage, r.is_locked,
+            r.supervisor_at, r.hod_at, r.hr_at, r.finalized_at,
+            us.full_name AS supervisor_name, uh.full_name AS hod_name, uhr.full_name AS hr_name, uf.full_name AS finalized_name
        FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
        LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN shifts s ON s.id=a.shift_id
        LEFT JOIN recon_daily r ON r.employee_id=a.employee_id AND r.work_date=a.work_date
+       LEFT JOIN users us ON us.id=r.supervisor_by
+       LEFT JOIN users uh ON uh.id=r.hod_by
+       LEFT JOIN users uhr ON uhr.id=r.hr_by
+       LEFT JOIN users uf ON uf.id=r.finalized_by
       WHERE a.employee_id = ? AND a.work_date = ?`,
     employeeId, workDate,
   );

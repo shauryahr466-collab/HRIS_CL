@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { api, qs, today } from '../api';
+import { api, fmtDateTime, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Column, DataTable, Field, Input, Modal, Notice, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
@@ -46,7 +46,10 @@ export default function ForceAttendance() {
     { key: 'out_time', header: 'OUT', render: (r) => r.out_time ?? '—' },
     { key: 'reason', header: 'Reason', render: (r) => <span className="small">{r.reason}</span> },
     { key: 'status', header: 'Status', render: (r) => <span className={`badge tone-${r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}`}>{r.status}</span> },
+    { key: 'requested_at', header: 'Request Date', render: (r) => fmtDateTime(r.requested_at) },
     { key: 'requested_by_name', header: 'Requested By', render: (r) => r.requested_by_name ?? '—' },
+    { key: 'decided_by_name', header: 'Approved By', render: (r) => r.decided_by_name ?? '—' },
+    { key: 'decided_at', header: 'Approved On', render: (r) => (r.decided_at ? fmtDateTime(r.decided_at) : '—') },
     {
       key: 'actions',
       header: '',

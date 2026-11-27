@@ -40,11 +40,12 @@ router.get('/leaves', requirePermission('leaves', 'view'), ah((req, res) => {
   const sql = where.join(' AND ');
   const rows = all(
     `SELECT l.*, e.emp_code, e.name AS employee_name, d.name AS department, lt.name AS leave_type, lt.code AS leave_code,
-            lt.is_paid, ua.full_name AS approved_by_name
+            lt.is_paid, ua.full_name AS approved_by_name, ur.full_name AS requested_by_name
        FROM leaves l JOIN employees e ON e.id = l.employee_id
        JOIN leave_types lt ON lt.id = l.leave_type_id
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN users ua ON ua.id = l.approved_by
+       LEFT JOIN users ur ON ur.id = l.applied_by
       WHERE ${sql} ORDER BY l.id DESC LIMIT ? OFFSET ?`,
     ...params, pg.limit, pg.offset,
   );
