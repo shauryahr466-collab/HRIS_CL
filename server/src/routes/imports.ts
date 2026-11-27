@@ -6,7 +6,8 @@ import { ah, badRequest, notFound, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
 import { IMPORT_KINDS, autoMap, commitImport, parseWorkbook, previewImport, storeUploadedFile } from '../services/importEngine';
 import { sendPdf, sendWorkbook, type ExportColumn } from '../services/export';
-import { hoursLabel, isDateString, todayISO } from '../lib/dates';
+import { adToBs, formatBsDate, formatNepalDateTime, hoursLabel, isDateString, periodLabel, todayISO, todayNepalISO } from '../lib/dates';
+import { settingsMap } from '../db/seed';
 import { employeeScope } from '../lib/scope';
 import { listRecon } from '../services/recon';
 import { addDays } from '../lib/dates';
@@ -160,8 +161,10 @@ router.get('/export/employees', requirePermission('employees', 'export'), ah(asy
     { key: 'grade', header: 'Grade' },
     { key: 'category', header: 'Category' },
     { key: 'status', header: 'Status' },
-    { key: 'doj', header: 'Date of Joining' },
-    { key: 'dol', header: 'Date of Leaving' },
+    { key: 'doj', header: 'Date of Joining (AD)' },
+    { key: 'dojBs', header: 'Date of Joining (BS)' },
+    { key: 'dol', header: 'Date of Leaving (AD)' },
+    { key: 'dolBs', header: 'Date of Leaving (BS)' },
     { key: 'supervisor', header: 'Supervisor' },
     { key: 'hod', header: 'HOD' },
     { key: 'shift', header: 'Shift' },
@@ -173,9 +176,19 @@ router.get('/export/employees', requirePermission('employees', 'export'), ah(asy
   await sendWorkbook(res, `employees-${todayISO()}.xlsx`, {
     sheetName: 'Employees',
     title: 'Employee Master',
-    meta: [`Exported ${new Date().toLocaleString()} | ${rows.length} employee(s)`],
+    subtitle: 'Master data with AD and BS service dates',
+    meta: [
+      `Company: ${settingsMap().company_name || 'Attendance Management System'}   |   ${rows.length} employee(s)   |   Exported ${formatNepalDateTime(new Date().toISOString())}`,
+      `BS date: ${formatBsDate(todayNepalISO())}`,
+    ],
     columns,
-    rows,
+    rows: rows.map((r: any) => ({
+      ...r,
+      dojBs: r.doj ? adToBs(String(r.doj).slice(0, 10)) : '',
+      dolBs: r.dol ? adToBs(String(r.dol).slice(0, 10)) : '',
+    })),
+    orientation: 'landscape',
+    company: settingsMap().company_name,
   });
   audit(req, { module: 'employees', action: 'export', after: { rows: rows.length } });
 }));
@@ -204,7 +217,8 @@ router.get('/export/attendance', requirePermission('reconciliation', 'export'), 
     { key: 'department', header: 'Department' },
     { key: 'designation', header: 'Designation' },
     { key: 'shift', header: 'Shift' },
-    { key: 'workDate', header: 'Date' },
+    { key: 'workDate', header: 'Date (AD)' },
+    { key: 'bsDate', header: 'Date (BS)' },
     { key: 'firstIn', header: 'First IN' },
     { key: 'lastOut', header: 'Last OUT' },
     { key: 'worked', header: 'Working Hours' },
@@ -224,6 +238,7 @@ router.get('/export/attendance', requirePermission('reconciliation', 'export'), 
     designation: r.designation ?? '',
     shift: r.shift ?? '',
     workDate: r.work_date,
+    bsDate: adToBs(r.work_date),
     firstIn: r.first_in ? r.first_in.slice(11, 16) : '',
     lastOut: r.last_out ? r.last_out.slice(11, 16) : '',
     worked: hoursLabel(r.worked_minutes),
@@ -235,10 +250,12 @@ router.get('/export/attendance', requirePermission('reconciliation', 'export'), 
     remarks: r.remarks ?? '',
   }));
   const title = `Daily Attendance Reconciliation (${from} to ${to})`;
+  const company = settingsMap().company_name || 'Attendance Management System';
+  const meta = [`Company: ${company}   |   Period: ${periodLabel(from, to)}   |   Rows: ${rows.length}`, `Generated: ${formatNepalDateTime(new Date().toISOString())}   |   BS ${formatBsDate(todayNepalISO())}`];
   if (format === 'pdf') {
-    await sendPdf(res, `attendance-${from}-to-${to}.pdf`, { title, columns, rows, orientation: 'landscape' });
+    await sendPdf(res, `attendance-${from}-to-${to}.pdf`, { title, subtitle: 'Bikram Sambat date included for every day', meta, columns, rows, orientation: 'landscape', company });
   } else {
-    await sendWorkbook(res, `attendance-${from}-to-${to}.xlsx`, { sheetName: 'Attendance', title, columns, rows });
+    await sendWorkbook(res, `attendance-${from}-to-${to}.xlsx`, { sheetName: 'Attendance', title, subtitle: 'Bikram Sambat date included for every day', meta, columns, rows, orientation: 'landscape', company });
   }
   audit(req, { module: 'reconciliation', action: 'export', after: { rows: rows.length, format, from, to } });
 }));
@@ -256,9 +273,10 @@ router.get('/export/raw-punches', requirePermission('biometric', 'export'), ah(a
   await sendWorkbook(res, `biometric-punches-${from}-to-${to}.xlsx`, {
     sheetName: 'Raw Punches',
     title: 'Raw Biometric Punches (immutable source data)',
-    meta: [`Period: ${from} to ${to}`],
+    meta: [`Period: ${periodLabel(from, to)}`, `Generated: ${formatNepalDateTime(new Date().toISOString())}   |   BS ${formatBsDate(todayNepalISO())}`],
     columns: [
-      { key: 'punch_time', header: 'Punch Date & Time', width: 20 },
+      { key: 'punch_time', header: 'Punch Date & Time (AD)', width: 20 },
+      { key: 'punch_date_bs', header: 'Punch Date (BS)' },
       { key: 'device_user_id', header: 'Device User ID' },
       { key: 'emp_code', header: 'Employee Code' },
       { key: 'employee_name', header: 'Employee Name', width: 24 },
@@ -267,7 +285,9 @@ router.get('/export/raw-punches', requirePermission('biometric', 'export'), ah(a
       { key: 'verify_type', header: 'Verify Type' },
       { key: 'source', header: 'Source' },
     ],
-    rows,
+    rows: rows.map((r: any) => ({ ...r, punch_date_bs: adToBs(String(r.punch_time).slice(0, 10)) })),
+    orientation: 'landscape',
+    company: settingsMap().company_name,
   });
   audit(req, { module: 'biometric', action: 'export', after: { rows: rows.length, from, to } });
 }));

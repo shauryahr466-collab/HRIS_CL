@@ -164,11 +164,26 @@ function Shell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('attendance.sidebarCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     setMenuOpen(false);
     setProfileOpen(false);
   }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('attendance.sidebarCollapsed', sidebarCollapsed ? '1' : '0');
+    } catch {
+      /* storage is optional */
+    }
+  }, [sidebarCollapsed]);
 
   if (!user) return <Login />;
 
@@ -186,7 +201,7 @@ function Shell() {
   return (
     <div className="app-shell">
       {menuOpen ? <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} /> : null}
-      <aside className={`sidebar ${menuOpen ? 'open' : ''}`}>
+      <aside className={`sidebar ${menuOpen ? 'open' : ''} ${sidebarCollapsed ? 'collapsed' : ''}`}>
         <div className="sidebar-brand">
           <div className="brand-mark">A</div>
           <div className="brand-text">
@@ -205,12 +220,14 @@ function Shell() {
                   <NavLink
                     key={item.to}
                     to={item.to}
+                    title={item.label}
+                    aria-label={item.label}
                     className={({ isActive }) => `nav-link ${isActive && location.pathname === item.to.split('?')[0] && (!item.to.includes('?') || location.search.includes(item.to.split('?')[1])) ? 'active' : ''}`}
                   >
                     <span className="nav-icon" aria-hidden>
                       {item.icon}
                     </span>
-                    {item.label}
+                    <span className="nav-label">{item.label}</span>
                   </NavLink>
                 ))}
               </div>
@@ -229,6 +246,14 @@ function Shell() {
           <div className="topbar-left">
             <button className="icon-btn menu-toggle" onClick={() => setMenuOpen(true)} aria-label="Open menu">
               ☰
+            </button>
+            <button
+              className="icon-btn sidebar-toggle"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Minimize sidebar while you work'}
+            >
+              {sidebarCollapsed ? '»' : '«'}
             </button>
             <span className="topbar-title">{title}</span>
           </div>

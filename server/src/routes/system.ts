@@ -10,7 +10,7 @@ import { createBackup, deleteBackup, health, lastBackup, listBackups, restoreBac
 import { settingsMap } from '../db/seed';
 import { realtimeStatus } from '../realtime';
 import { sendWorkbook, type ExportColumn } from '../services/export';
-import { todayISO } from '../lib/dates';
+import { adToBs, formatBsDate, formatNepalDateTime, isDateString, nepalDateISO, periodLabel, todayNepalISO } from '../lib/dates';
 
 const router = Router();
 
@@ -55,15 +55,17 @@ router.get('/audit', requirePermission('audit', 'view'), ah((req, res) => {
 
 // Must be registered BEFORE /audit/:id, otherwise "export" is treated as an id.
 router.get('/audit/export', requirePermission('audit', 'export'), ah(async (req, res) => {
-  const from = str(req.query.from, 10) || todayISO();
-  const to = str(req.query.to, 10) || from;
+  const from = isDateString(req.query.from) ? String(req.query.from) : todayNepalISO();
+  const to = isDateString(req.query.to) ? String(req.query.to) : from;
+  if (from > to) throw badRequest('From date must be on or before the To date');
   const rows = all<any>(
     `SELECT created_at, username, module, action, record_type, record_id, remarks, ip
        FROM audit_logs WHERE date(created_at) >= ? AND date(created_at) <= ? ORDER BY id DESC LIMIT 100000`,
     from, to,
   );
   const columns: ExportColumn[] = [
-    { key: 'created_at', header: 'Date/Time', width: 20 },
+    { key: 'created_at', header: 'Date/Time (AD)', width: 20 },
+    { key: 'created_date_bs', header: 'Date (BS)' },
     { key: 'username', header: 'User' },
     { key: 'module', header: 'Module' },
     { key: 'action', header: 'Action' },
@@ -75,9 +77,12 @@ router.get('/audit/export', requirePermission('audit', 'export'), ah(async (req,
   await sendWorkbook(res, `audit-trail-${from}-to-${to}.xlsx`, {
     sheetName: 'Audit Trail',
     title: 'User Activity & Audit Report',
-    meta: [`Period: ${from} to ${to} | ${rows.length} entries`],
+    subtitle: 'Read-only activity history with AD and BS dates',
+    meta: [`Period: ${periodLabel(from, to)}   |   ${rows.length} entries   |   Generated ${formatNepalDateTime(new Date().toISOString())}`, `BS ${formatBsDate(todayNepalISO())}`],
     columns,
-    rows,
+    rows: rows.map((r: any) => ({ ...r, created_at: formatNepalDateTime(r.created_at), created_date_bs: adToBs(nepalDateISO(r.created_at)) })),
+    orientation: 'landscape',
+    company: settingsMap().company_name,
   });
   audit(req, { module: 'audit', action: 'export', after: { rows: rows.length, from, to } });
 }));

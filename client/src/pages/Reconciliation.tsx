@@ -3,8 +3,9 @@ import { api, download, fmtDateTime, hours, qs, today } from '../api';
 import { useDebounced, useFetch, useRealtime } from '../hooks';
 import { useAuth } from '../auth';
 import {
-  Button, Card, Column, DataTable, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StageBadge, StatCard, StatusBadge, TextArea, useToast,
+  Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StageBadge, StatCard, StatusBadge, TextArea, useToast,
 } from '../ui';
+import { bsDateShort, dualDateTime } from '../bs';
 
 const APPROVAL_STAGES = [
   { label: 'Supervisor', nameKey: 'supervisor_name', atKey: 'supervisor_at' },
@@ -168,7 +169,7 @@ export default function Reconciliation() {
     { key: 'department', header: 'Department' },
     { key: 'designation', header: 'Designation' },
     { key: 'shift', header: 'Shift' },
-    { key: 'work_date', header: 'Date', width: 92 },
+    { key: 'work_date', header: 'Date (AD / BS)', width: 118, render: (r) => (<span className="nowrap"><span className="mono">{r.work_date}</span><br /><span className="small muted">{bsDateShort(r.work_date)} BS</span></span>) },
     { key: 'first_in', header: 'First IN', render: (r) => (r.first_in ? r.first_in.slice(11, 16) : <span className="muted">—</span>) },
     { key: 'last_out', header: 'Last OUT', render: (r) => (r.last_out ? r.last_out.slice(11, 16) : <span className="muted">—</span>) },
     { key: 'worked_minutes', header: 'Worked', align: 'right', render: (r) => hours(r.worked_minutes) },
@@ -183,7 +184,7 @@ export default function Reconciliation() {
       render: (r) => {
         const a = lastApproval(r);
         return a ? (
-          <span className="small">{a.name || '—'}<br /><span className="muted">{fmtDateTime(a.at)}</span></span>
+          <span className="small">{a.name || '—'}<br /><span className="muted">{dualDateTime(a.at)}</span></span>
         ) : <span className="muted">Pending</span>;
       },
     },
@@ -237,11 +238,11 @@ export default function Reconciliation() {
         </label>
         {rangeMode ? (
           <>
-            <label className="field"><span className="field-label">From</span><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-            <label className="field"><span className="field-label">To</span><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+            <DateField label="From" compact value={from} onChange={setFrom} />
+            <DateField label="To" compact value={to} onChange={setTo} />
           </>
         ) : (
-          <label className="field"><span className="field-label">Date</span><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+          <DateField label="Date" compact value={date} onChange={setDate} />
         )}
         <label className="field">
           <span className="field-label">Department</span>
@@ -306,7 +307,7 @@ export default function Reconciliation() {
       </p>
 
       {/* Detail / correction */}
-      <Modal open={!!detail} title={detail ? `${detail.employee_name} · ${detail.work_date}` : ''} onClose={() => setDetail(null)} wide
+      <Modal open={!!detail} title={detail ? `${detail.employee_name} · ${detail.work_date} (${bsDateShort(detail.work_date)} BS)` : ''} onClose={() => setDetail(null)} wide
         footer={
           <>
             {detail?.is_locked && canReopen ? <Button variant="danger" onClick={() => setReopenOpen(true)}>Reopen day</Button> : null}
@@ -373,7 +374,7 @@ export default function Reconciliation() {
                       <tr key={s.label}>
                         <td>{s.label}</td>
                         <td>{detail[s.nameKey] ?? <span className="muted">Pending</span>}</td>
-                        <td className="nowrap">{detail[s.atKey] ? fmtDateTime(detail[s.atKey]) : '—'}</td>
+                        <td className="nowrap">{detail[s.atKey] ? dualDateTime(detail[s.atKey]) : '—'}</td>
                       </tr>
                     ))}
                   </tbody>

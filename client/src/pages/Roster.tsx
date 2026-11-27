@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { api, fmtDate, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, Field, Input, Modal, Notice, PageHeader, Select, useToast } from '../ui';
+import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Select, useToast } from '../ui';
 
 export default function Roster() {
   const toast = useToast();
@@ -79,8 +79,8 @@ export default function Roster() {
       />
 
       <div className="filters">
-        <label className="field"><span className="field-label">From</span><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label className="field"><span className="field-label">To</span><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <DateField label="From" compact value={from} onChange={setFrom} />
+        <DateField label="To" compact value={to} onChange={setTo} />
         <label className="field"><span className="field-label">Department</span>
           <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
             <option value="">All</option>
@@ -107,8 +107,8 @@ export default function Roster() {
         footer={<><Button onClick={() => setBulkOpen(false)}>Cancel</Button><Button variant="primary" loading={busy} onClick={saveBulk} disabled={!bulk.shiftId || !bulk.employeeIds.length}>Assign roster</Button></>}>
         <div className="stack">
           <div className="form-grid">
-            <Field label="From date" required><Input type="date" value={bulk.from} onChange={(e) => setBulk({ ...bulk, from: e.target.value })} /></Field>
-            <Field label="To date" required><Input type="date" value={bulk.to} onChange={(e) => setBulk({ ...bulk, to: e.target.value })} /></Field>
+            <DateField label="From date" required value={bulk.from} onChange={(v) => setBulk({ ...bulk, from: v })} />
+            <DateField label="To date" required value={bulk.to} onChange={(v) => setBulk({ ...bulk, to: v })} />
             <Field label="Shift" required>
               <Select value={bulk.shiftId} onChange={(e) => setBulk({ ...bulk, shiftId: e.target.value })}>
                 <option value="">Select shift</option>
@@ -157,7 +157,7 @@ export default function Roster() {
               {(meta.data?.supervisors ?? []).map((e: any) => <option key={e.id} value={e.id}>{e.emp_code} · {e.name}</option>)}
             </Select>
           </Field>
-          <Field label="Date" required><Input type="date" value={single.date} onChange={(e) => setSingle({ ...single, date: e.target.value })} /></Field>
+          <DateField label="Date" required value={single.date} onChange={(v) => setSingle({ ...single, date: v })} />
           <Field label="Shift" required>
             <Select value={single.shiftId} onChange={(e) => setSingle({ ...single, shiftId: e.target.value })}>
               <option value="">Select shift</option>

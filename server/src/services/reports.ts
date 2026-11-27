@@ -1,5 +1,5 @@
 import { all } from '../db';
-import { adToBs, hoursLabel, monthRange, todayISO } from '../lib/dates';
+import { adToBs, bsMonthRange, formatBsDate, formatNepalDateTime, hoursLabel, monthRange, nepalDateISO, todayISO } from '../lib/dates';
 import { employeeScope } from '../lib/scope';
 import type { AuthUser } from '../types';
 import type { ExportColumn } from './export';
@@ -10,6 +10,9 @@ export interface ReportContext {
   date?: string;
   year?: number;
   month?: number;
+  /** Bikram Sambat month selection; takes precedence over year/month. */
+  bsYear?: number;
+  bsMonth?: number;
   departmentId?: number;
   branchId?: number;
   employeeId?: number;
@@ -28,6 +31,10 @@ export interface ReportDefinition {
 }
 
 function dateRange(ctx: ReportContext): { from: string; to: string } {
+  if (ctx.bsYear && ctx.bsMonth) {
+    const r = bsMonthRange(ctx.bsYear, ctx.bsMonth);
+    return { from: r.from, to: r.to };
+  }
   if (ctx.date) return { from: ctx.date, to: ctx.date };
   if (ctx.year && ctx.month) {
     const r = monthRange(ctx.year, ctx.month);
@@ -216,6 +223,70 @@ export const REPORTS: ReportDefinition[] = [
     },
   },
   {
+    id: 'leaves',
+    name: 'Leave Requests & Approvals',
+    group: 'Workflow',
+    description: 'Leave requests with request date, requester, approver and approval date.',
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const rows = all<any>(
+        `SELECT l.id, l.from_date, l.to_date, l.days, l.status, l.reason, l.created_at, l.approved_at,
+                e.emp_code, e.name, d.name AS department, lt.name AS leave_type,
+                ru.full_name AS requested_by, au.full_name AS approved_by
+           FROM leaves l
+           JOIN employees e ON e.id = l.employee_id
+           LEFT JOIN departments d ON d.id = e.department_id
+           LEFT JOIN leave_types lt ON lt.id = l.leave_type_id
+           LEFT JOIN users ru ON ru.id = l.applied_by
+           LEFT JOIN users au ON au.id = l.approved_by
+          WHERE l.from_date <= ? AND l.to_date >= ?
+          ORDER BY l.created_at DESC`,
+        to,
+        from,
+      );
+      return {
+        columns: [
+          { key: 'empCode', header: 'Employee Code' },
+          { key: 'employeeName', header: 'Employee Name', width: 24 },
+          { key: 'department', header: 'Department' },
+          { key: 'leaveType', header: 'Leave Type' },
+          { key: 'fromDate', header: 'From (AD)' },
+          { key: 'fromBs', header: 'From (BS)' },
+          { key: 'toDate', header: 'To (AD)' },
+          { key: 'toBs', header: 'To (BS)' },
+          { key: 'days', header: 'Days', align: 'right' },
+          { key: 'requestDate', header: 'Request Date' },
+          { key: 'requestDateBs', header: 'Request Date (BS)' },
+          { key: 'requestedBy', header: 'Requested By' },
+          { key: 'status', header: 'Status' },
+          { key: 'approvedBy', header: 'Approved By' },
+          { key: 'approvedAt', header: 'Approved On' },
+          { key: 'reason', header: 'Reason', width: 28 },
+        ],
+        rows: rows.map((r) => ({
+          empCode: r.emp_code,
+          employeeName: r.name,
+          department: r.department ?? '',
+          leaveType: r.leave_type ?? '',
+          fromDate: r.from_date,
+          fromBs: adToBs(r.from_date),
+          toDate: r.to_date,
+          toBs: adToBs(r.to_date),
+          days: r.days,
+          requestDate: formatNepalDateTime(r.created_at),
+          requestDateBs: adToBs(nepalDateISO(r.created_at)),
+          requestedBy: r.requested_by ?? '',
+          status: r.status,
+          approvedBy: r.approved_by ?? '',
+          approvedAt: formatNepalDateTime(r.approved_at),
+          reason: r.reason ?? '',
+        })),
+        totals: { empCode: `${rows.length} request(s)` },
+        subtitle: `Period ${formatBsDate(from)} to ${formatBsDate(to)} (Bikram Sambat)`,
+      };
+    },
+  },
+  {
     id: 'department_attendance',
     name: 'Department-wise Attendance',
     group: 'Daily',
@@ -370,7 +441,9 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'status', header: 'Status' },
           { key: 'reason', header: 'Reason', width: 28 },
           { key: 'requestedBy', header: 'Requested By' },
+          { key: 'requestedAt', header: 'Requested On' },
           { key: 'decidedBy', header: 'Decided By' },
+          { key: 'decidedAt', header: 'Decided On' },
         ],
         rows: rows.map((r) => ({
           workDate: r.work_date,
@@ -382,7 +455,9 @@ export const REPORTS: ReportDefinition[] = [
           status: r.status,
           reason: r.reason,
           requestedBy: r.requested_by ?? '',
+          requestedAt: formatNepalDateTime(r.requested_at),
           decidedBy: r.decided_by ?? '',
+          decidedAt: formatNepalDateTime(r.decided_at),
         })),
       };
     },
@@ -578,7 +653,7 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'message', header: 'Message', width: 34 },
         ],
         rows: rows.map((r) => ({
-          startedAt: r.started_at,
+          startedAt: formatNepalDateTime(r.started_at),
           device: r.device,
           serial: r.serial_number,
           protocol: r.protocol,
@@ -619,7 +694,7 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'username', header: 'User' },
         ],
         rows: rows.map((r) => ({
-          createdAt: r.created_at,
+          createdAt: formatNepalDateTime(r.created_at),
           kind: r.kind,
           fileName: r.file_name,
           rows: r.total_rows,
@@ -661,7 +736,7 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'username', header: 'User' },
         ],
         rows: rows.map((r) => ({
-          createdAt: r.created_at,
+          createdAt: formatNepalDateTime(r.created_at),
           workDate: r.work_date,
           empCode: r.emp_code,
           employeeName: r.name,
@@ -700,7 +775,7 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'ip', header: 'IP' },
         ],
         rows: rows.map((r) => ({
-          createdAt: r.created_at,
+          createdAt: formatNepalDateTime(r.created_at),
           username: r.username ?? '',
           module: r.module,
           action: r.action,

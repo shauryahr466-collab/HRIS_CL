@@ -41,6 +41,8 @@ async function main() {
   const importer = await import('../src/services/importEngine.js');
   const auth = await import('../src/auth.js');
   const scope = await import('../src/lib/scope.js');
+  const calendar = await import('../src/lib/dates.js');
+  const exporter = await import('../src/services/export.js');
   const ExcelJS = (await import('exceljs')).default;
 
   db.runMigrations();
@@ -387,6 +389,71 @@ async function main() {
     }
     const triggers = db.all<any>("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%audit%'").length;
     assert.ok(triggers >= 0);
+  });
+
+  console.log('\n[8] Bikram Sambat dates and management exports');
+  await test('BS month maps to the correct AD period and both calendars round-trip', () => {
+    const range = calendar.bsMonthRange(2083, 8);
+    assert.equal(range.from, '2026-11-17');
+    assert.equal(range.to, '2026-12-15');
+    assert.equal(range.days, 29);
+    assert.equal(calendar.adToBs('2026-11-27'), '2083-08-11');
+    assert.equal(calendar.bsToAd('2083-08-11'), '2026-11-27');
+    assert.equal(calendar.formatDualDate('2026-11-27'), '2026-11-27 (Mangsir 11, 2083)');
+    assert.equal(calendar.formatBsDateNepali('2026-11-27'), '२०८३ मंसिर ११');
+    assert.equal(calendar.formatDualDateTime('2026-11-27 07:23:00'), '2026-11-27 07:23 (Mangsir 11, 2083)');
+  });
+
+  await test('UTC database timestamps display in Nepal time and roll the date correctly', () => {
+    assert.equal(calendar.formatNepalDateTime('2026-11-27 18:30:00'), '2026-11-28 00:15');
+    assert.equal(calendar.nepalDateISO('2026-11-27 18:30:00'), '2026-11-28');
+    assert.equal(calendar.formatNepalDateTime('2026-11-27T13:00:00.000Z'), '2026-11-27 18:45');
+  });
+
+  await test('styled workbook keeps borders, header colour, filters and multiple sheets', async () => {
+    const buf = await exporter.multiSheetWorkbook([
+      {
+        sheetName: 'Attendance',
+        title: 'Attendance Test',
+        columns: [
+          { key: 'date', header: 'Date' },
+          { key: 'status', header: 'Status' },
+        ],
+        rows: [{ date: '2026-11-27', status: 'P' }],
+        totals: { date: '1 row' },
+        orientation: 'landscape',
+      },
+      {
+        sheetName: 'Leaves',
+        title: 'Leave Test',
+        columns: [{ key: 'name', header: 'Name' }],
+        rows: [{ name: 'Test' }],
+        signatures: ['Prepared By: HR Manager'],
+      },
+    ]);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf as any);
+    assert.equal(wb.worksheets.length, 2);
+    const ws = wb.getWorksheet('Attendance')!;
+    const header = ws.getCell('A2');
+    assert.equal(header.value, 'Date');
+    assert.equal((header.fill as any).fgColor.argb, 'FF1E3A5F');
+    assert.equal((header.border.top as any).style, 'thin');
+    assert.equal((ws.getCell('A3').border.left as any).style, 'thin');
+    assert.ok(ws.autoFilter, 'header auto-filter is missing');
+    assert.equal(ws.pageSetup.orientation, 'landscape');
+    assert.ok(String(ws.headerFooter.oddFooter ?? '').includes('Page &P of &N'));
+  });
+
+  await test('PDF export produces a valid non-empty document', async () => {
+    const buf = await exporter.pdfBuffer({
+      title: 'Test Report',
+      columns: [{ key: 'a', header: 'A' }],
+      rows: [{ a: '1' }],
+      signatures: ['Prepared By: HR'],
+    });
+    assert.equal(buf.slice(0, 5).toString(), '%PDF-');
+    assert.ok(buf.length > 800, 'PDF is unexpectedly small');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

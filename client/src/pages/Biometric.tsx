@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, download, fmtDateTime, qs } from '../api';
+import { api, download, fmtDateTime, qs, today } from '../api';
 import { useDebounced, useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StatCard, Tabs, useToast } from '../ui';
+import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StatCard, Tabs, useToast } from '../ui';
+import { bsDateShort } from '../bs';
 
 export default function Biometric() {
   const toast = useToast();
   const { has } = useAuth();
   const [tab, setTab] = useState('records');
-  const [from, setFrom] = useState(new Date().toISOString().slice(0, 10));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(today());
+  const [to, setTo] = useState(today());
   const [deviceId, setDeviceId] = useState('');
   const [source, setSource] = useState('');
   const [matched, setMatched] = useState('');
@@ -48,7 +49,7 @@ export default function Biometric() {
   }
 
   const columns: Column<any>[] = [
-    { key: 'punch_time', header: 'Punch Date & Time', render: (r) => <span className="nowrap mono">{r.punch_time}</span> },
+    { key: 'punch_time', header: 'Punch Date & Time (AD / BS)', render: (r) => (<span className="nowrap"><span className="mono">{r.punch_time}</span><br /><span className="small muted">{bsDateShort(r.punch_time)} BS</span></span>) },
     { key: 'device_user_id', header: 'Device User ID' },
     { key: 'emp_code', header: 'Employee Code', render: (r) => r.emp_code ?? <span className="badge tone-amber">unmatched</span> },
     { key: 'employee_name', header: 'Employee Name', render: (r) => r.employee_name ?? '—' },
@@ -100,8 +101,8 @@ export default function Biometric() {
       {tab === 'records' ? (
         <>
           <div className="filters">
-            <label className="field"><span className="field-label">From</span><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-            <label className="field"><span className="field-label">To</span><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+            <DateField label="From" compact value={from} onChange={setFrom} />
+            <DateField label="To" compact value={to} onChange={setTo} />
             <label className="field">
               <span className="field-label">Device</span>
               <Select value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>

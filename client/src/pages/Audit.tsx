@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { download, fmtDateTime, qs, today } from '../api';
+import { download, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Modal, PageHeader, Pagination, Input, Select, Spinner } from '../ui';
+import { Button, Card, DateField, Input, Modal, PageHeader, Pagination, Select, Spinner } from '../ui';
+import { dualDateTime } from '../bs';
 
 export default function Audit() {
   const { has } = useAuth();
@@ -26,8 +27,8 @@ export default function Audit() {
         actions={has('audit', 'export') ? <Button onClick={() => download(`/audit/export${qs({ from, to })}`, 'audit.xlsx')}>Export Excel</Button> : null}
       />
       <div className="filters">
-        <label className="field"><span className="field-label">From</span><Input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} /></label>
-        <label className="field"><span className="field-label">To</span><Input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} /></label>
+        <DateField label="From" compact value={from} onChange={(v) => { setFrom(v); setPage(1); }} />
+        <DateField label="To" compact value={to} onChange={(v) => { setTo(v); setPage(1); }} />
         <label className="field">
           <span className="field-label">Module</span>
           <Select value={module} onChange={(e) => { setModule(e.target.value); setPage(1); }}>
@@ -45,7 +46,7 @@ export default function Audit() {
               {loading ? <tr><td colSpan={8} className="table-state"><Spinner /> Loading…</td></tr> : null}
               {(data?.rows ?? []).map((r: any) => (
                 <tr key={r.id}>
-                  <td className="nowrap">{fmtDateTime(r.created_at)}</td>
+                  <td className="nowrap">{dualDateTime(r.created_at)}</td>
                   <td>{r.username}</td>
                   <td>{r.module}</td>
                   <td><span className="badge tone-slate">{r.action}</span></td>
@@ -68,7 +69,7 @@ export default function Audit() {
         {detailFetch.data ? (
           <div className="stack">
             <dl className="kv">
-              <dt>When</dt><dd>{fmtDateTime(detailFetch.data.row.created_at)}</dd>
+              <dt>When</dt><dd>{dualDateTime(detailFetch.data.row.created_at)}</dd>
               <dt>User</dt><dd>{detailFetch.data.row.username} (#{detailFetch.data.row.user_id})</dd>
               <dt>Module / action</dt><dd>{detailFetch.data.row.module} · {detailFetch.data.row.action}</dd>
               <dt>Record</dt><dd>{detailFetch.data.row.record_type} {detailFetch.data.row.record_id}</dd>

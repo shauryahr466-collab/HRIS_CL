@@ -1,6 +1,6 @@
 import { all, get } from '../db';
 import { employeeScope } from '../lib/scope';
-import { monthRange } from '../lib/dates';
+import { diffDays, monthRange } from '../lib/dates';
 import type { AuthUser } from '../types';
 
 export interface MusterCell {
@@ -50,6 +50,9 @@ export interface MusterRow {
 export interface MusterFilters {
   year: number;
   month: number;
+  /** Explicit AD window, used when the month was selected in Bikram Sambat. */
+  from?: string;
+  to?: string;
   branchId?: number;
   departmentId?: number;
   employeeId?: number;
@@ -57,7 +60,11 @@ export interface MusterFilters {
 }
 
 export function musterData(filters: MusterFilters, user?: AuthUser) {
-  const { from, to, days } = monthRange(filters.year, filters.month);
+  const range =
+    filters.from && filters.to
+      ? { from: filters.from, to: filters.to, days: diffDays(filters.from, filters.to) + 1 }
+      : monthRange(filters.year, filters.month);
+  const { from, to, days } = range;
   const codes = new Map<string, any>();
   for (const c of all<any>('SELECT * FROM attendance_codes')) codes.set(c.code, c);
 

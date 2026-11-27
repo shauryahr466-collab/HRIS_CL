@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { api, fmtDateTime, qs, today } from '../api';
+import { api, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, Field, Input, Modal, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
+import { Button, Card, Column, DataTable, DateField, Field, Modal, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
+import { bsDateShort, dualDateTime } from '../bs';
 
 export default function Leaves() {
   const toast = useToast();
@@ -44,15 +45,15 @@ export default function Leaves() {
     { key: 'employee_name', header: 'Employee Name' },
     { key: 'department', header: 'Department' },
     { key: 'leave_type', header: 'Leave Type' },
-    { key: 'from_date', header: 'From' },
-    { key: 'to_date', header: 'To' },
+    { key: 'from_date', header: 'From (AD / BS)', render: (r) => (<span className="nowrap">{r.from_date}<br /><span className="small muted">{bsDateShort(r.from_date)} BS</span></span>) },
+    { key: 'to_date', header: 'To (AD / BS)', render: (r) => (<span className="nowrap">{r.to_date}<br /><span className="small muted">{bsDateShort(r.to_date)} BS</span></span>) },
     { key: 'days', header: 'Days', align: 'right' },
-    { key: 'created_at', header: 'Request Date', render: (r) => fmtDateTime(r.created_at) },
+    { key: 'created_at', header: 'Request Date', render: (r) => <span className="nowrap">{dualDateTime(r.created_at)}</span> },
     { key: 'requested_by_name', header: 'Requested By', render: (r) => r.requested_by_name ?? '—' },
     { key: 'status', header: 'Status', render: (r) => <span className={`badge tone-${r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}`}>{r.status}</span> },
     { key: 'reason', header: 'Reason', render: (r) => <span className="small">{r.reason ?? ''}</span> },
     { key: 'approved_by_name', header: 'Decided By', render: (r) => r.approved_by_name ?? '—' },
-    { key: 'approved_at', header: 'Approved / Decided On', render: (r) => (r.approved_at ? fmtDateTime(r.approved_at) : '—') },
+    { key: 'approved_at', header: 'Approved / Decided On', render: (r) => (r.approved_at ? <span className="nowrap">{dualDateTime(r.approved_at)}</span> : '—') },
     {
       key: 'actions',
       header: '',
@@ -106,8 +107,8 @@ export default function Leaves() {
               {(meta.data?.leaveTypes ?? []).map((t: any) => <option key={t.id} value={t.id}>{t.name} {t.is_paid ? '(paid)' : '(unpaid)'}</option>)}
             </Select>
           </Field>
-          <Field label="From date" required><Input type="date" value={form.fromDate} onChange={(e) => setForm({ ...form, fromDate: e.target.value })} /></Field>
-          <Field label="To date" required><Input type="date" value={form.toDate} onChange={(e) => setForm({ ...form, toDate: e.target.value })} /></Field>
+          <DateField label="From date" required value={form.fromDate} onChange={(v) => setForm({ ...form, fromDate: v })} />
+          <DateField label="To date" required value={form.toDate} onChange={(v) => setForm({ ...form, toDate: v })} />
           <div style={{ gridColumn: '1 / -1' }}><Field label="Reason"><TextArea value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} /></Field></div>
         </div>
       </Modal>

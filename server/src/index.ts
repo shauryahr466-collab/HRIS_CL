@@ -33,7 +33,11 @@ console.log(`[db] data directory: ${DATA_DIR}`);
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', true);
+// Only trust forwarded client IPs when an operator explicitly enables it (for a
+// reverse proxy). Trusting every proxy lets a LAN client spoof X-Forwarded-For
+// and bypass the per-IP login rate limit.
+const trustProxy = process.env.TRUST_PROXY;
+if (trustProxy) app.set('trust proxy', trustProxy === 'true' || trustProxy === '1' ? true : trustProxy);
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
@@ -164,19 +168,25 @@ if (ENABLE_SCHEDULER) {
   console.log('[scheduler] device synchronisation and automatic backup enabled');
 }
 
-function shutdown(signal: string) {
+function shutdown(signal: string, code = 0) {
   console.log(`[server] ${signal} received, shutting down`);
   if (tickTimer) clearInterval(tickTimer);
   if (backupTimer) clearInterval(backupTimer);
   server.close(() => {
     closeDb();
-    process.exit(0);
+    process.exit(code);
   });
-  setTimeout(() => process.exit(0), 5000).unref?.();
+  setTimeout(() => process.exit(code), 5000).unref?.();
 }
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('uncaughtException', (err) => console.error('[uncaughtException]', err));
+// An uncaught exception leaves Node in an unknown state. Log it and shut down
+// cleanly so the self-healing supervisor (scripts/serve.mjs) starts a fresh
+// process instead of serving requests from a corrupted runtime.
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err);
+  shutdown('uncaughtException', 1);
+});
 process.on('unhandledRejection', (err) => console.error('[unhandledRejection]', err));
 
 export { app, server };

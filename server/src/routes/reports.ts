@@ -4,7 +4,8 @@ import { ah, badRequest, str } from '../lib/http';
 import { reportCatalog, runReport, type ReportContext } from '../services/reports';
 import { sendPdf, sendWorkbook } from '../services/export';
 import { audit } from '../lib/audit';
-import { isDateString, monthRange } from '../lib/dates';
+import { bsMonthRange, bsYearMonthLabel, formatBsDate, formatNepalDateTime, isDateString, monthRange, todayISO } from '../lib/dates';
+import { settingsMap } from '../db/seed';
 
 const router = Router();
 
@@ -19,6 +20,8 @@ function contextFrom(req: any): ReportContext {
     date: isDateString(req.query.date) ? String(req.query.date) : undefined,
     year: req.query.year ? Number(req.query.year) : undefined,
     month: req.query.month ? Number(req.query.month) : undefined,
+    bsYear: req.query.bsYear ? Number(req.query.bsYear) : undefined,
+    bsMonth: req.query.bsMonth ? Number(req.query.bsMonth) : undefined,
     departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
     branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
     employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
@@ -40,26 +43,48 @@ router.get('/reports/:id/export', requirePermission('reports', 'export'), ah(asy
   const ctx = contextFrom(req);
   const result = runReport(id, ctx);
   const period =
-    ctx.date || (ctx.year && ctx.month ? `${monthRange(ctx.year, ctx.month).from} to ${monthRange(ctx.year, ctx.month).to}` : `${ctx.from ?? ''} to ${ctx.to ?? ''}`);
+    ctx.date ||
+    (ctx.bsYear && ctx.bsMonth
+      ? `${bsMonthRange(ctx.bsYear, ctx.bsMonth).from} to ${bsMonthRange(ctx.bsYear, ctx.bsMonth).to}`
+      : ctx.year && ctx.month
+        ? `${monthRange(ctx.year, ctx.month).from} to ${monthRange(ctx.year, ctx.month).to}`
+        : `${ctx.from ?? ''} to ${ctx.to ?? ''}`);
+  const periodBs =
+    ctx.bsYear && ctx.bsMonth
+      ? bsYearMonthLabel(ctx.bsYear, ctx.bsMonth)
+      : ctx.bsMonth
+        ? formatBsDate(todayISO())
+        : formatBsDate(String(period).slice(0, 10));
+  const company = settingsMap().company_name || 'Attendance Management System';
   const title = result.report.name;
-  const meta = [`Period: ${period}`, `Generated: ${new Date().toLocaleString()} | Rows: ${result.rows.length}`];
+  const meta = [
+    `Company: ${company}   |   Period (AD): ${period}`,
+    `Bikram Sambat: ${periodBs}   |   Rows: ${result.rows.length}   |   Generated: ${formatNepalDateTime(new Date().toISOString())}`,
+  ];
+  const subtitle = (result as any).subtitle || result.report.group;
   const base = `${id}-${new Date().toISOString().slice(0, 10)}`;
   if (format === 'pdf') {
     await sendPdf(res, `${base}.pdf`, {
       title,
+      subtitle,
       meta,
       columns: result.columns,
       rows: result.rows,
+      totals: result.totals,
       orientation: 'landscape',
+      company,
     });
   } else {
     await sendWorkbook(res, `${base}.xlsx`, {
       sheetName: title.slice(0, 30),
       title,
+      subtitle,
       meta,
       columns: result.columns,
       rows: result.rows,
       totals: result.totals,
+      orientation: 'landscape',
+      company,
     });
   }
   audit(req, { module: 'reports', action: 'export', recordType: 'report', recordId: id, after: { format, rows: result.rows.length }, remarks: `Exported ${title}` });

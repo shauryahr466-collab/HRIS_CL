@@ -111,6 +111,13 @@ const BS_MONTHS = [
   'Chaitra',
 ];
 
+const BS_MONTHS_NP = ['बैशाख', 'जेठ', 'असार', 'साउन', 'भदौ', 'असोज', 'कार्तिक', 'मंसिर', 'पुष', 'माघ', 'फाल्गुन', 'चैत'];
+const NE_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'];
+
+export function toNepaliDigits(value: string | number): string {
+  return String(value).replace(/\d/g, (d) => NE_DIGITS[Number(d)]);
+}
+
 export function bsMonthLabel(dateISO: string): string {
   try {
     const nd = new NepaliDate(new Date(`${dateISO}T00:00:00`));
@@ -125,6 +132,126 @@ export function formatBsDate(dateISO: string): string {
   if (!bs) return dateISO;
   const [y, m, d] = bs.split('-');
   return `${BS_MONTHS[Number(m) - 1]} ${Number(d)}, ${y}`;
+}
+
+/** BS date with Devanagari month and digits, e.g. "२०८३ मंसिर ११". */
+export function formatBsDateNepali(dateISO: string): string {
+  const bs = adToBs(dateISO);
+  if (!bs) return '';
+  const [y, m, d] = bs.split('-');
+  return `${toNepaliDigits(y)} ${BS_MONTHS_NP[Number(m) - 1]} ${toNepaliDigits(Number(d))}`;
+}
+
+/** English BS date from a BS string such as "2083-08-11". */
+export function formatBsString(bs: string): string {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(bs.trim());
+  if (!m) return bs;
+  return `${BS_MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
+}
+
+/** AD date with the Bikram Sambat equivalent, for on-screen and exported dates. */
+export function formatDualDate(dateISO: string): string {
+  if (!dateISO) return '';
+  const day = String(dateISO).slice(0, 10);
+  if (!isDateString(day)) return dateISO;
+  return `${day} (${formatBsDate(day)})`;
+}
+
+/** Timestamp with time plus the BS date, e.g. "2026-11-27 07:23 (Mangsir 11, 2083)". */
+export function formatDualDateTime(value: string | null | undefined): string {
+  if (!value) return '';
+  let day = String(value).slice(0, 10);
+  let time = String(value).replace('T', ' ').slice(11, 16);
+  if (/([zZ]|[+-]\d{2}:?\d{2})$/.test(String(value))) {
+    const d = new Date(String(value));
+    if (!Number.isNaN(d.getTime())) {
+      day = todayISO(d);
+      time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+  }
+  if (!isDateString(day)) return String(value);
+  return time ? `${day} ${time} (${formatBsDate(day)})` : formatDualDate(day);
+}
+
+/** "Mangsir 2083" / "२०८३ मंसिर" label for a BS year and 1-based month. */
+export function bsYearMonthLabel(bsYear: number, bsMonth: number, script: 'en' | 'ne' = 'en'): string {
+  const idx = Math.min(11, Math.max(0, Math.trunc(bsMonth) - 1));
+  return script === 'ne' ? `${toNepaliDigits(bsYear)} ${BS_MONTHS_NP[idx]}` : `${BS_MONTHS[idx]} ${bsYear}`;
+}
+
+/** Dimensions of a Bikram Sambat month expressed as AD dates. */
+export function bsMonthRange(bsYear: number, bsMonth: number): { from: string; to: string; days: number } {
+  const y = Math.trunc(bsYear);
+  const m = Math.trunc(bsMonth);
+  if (m < 1 || m > 12) throw new Error(`Invalid BS month: ${bsMonth}`);
+  try {
+    const start = new NepaliDate(y, m - 1, 1).toJsDate();
+    const next = m === 12 ? new NepaliDate(y + 1, 0, 1).toJsDate() : new NepaliDate(y, m, 1).toJsDate();
+    const from = todayISO(start);
+    const to = addDays(todayISO(next), -1);
+    return { from, to, days: diffDays(from, to) + 1 };
+  } catch {
+    return monthRange(y, m);
+  }
+}
+
+/** Current BS year and 1-based month for defaults. */
+export function currentBsYearMonth(d: Date = new Date()): { year: number; month: number } {
+  try {
+    const nd = new NepaliDate(d);
+    return { year: nd.getYear(), month: nd.getMonth() + 1 };
+  } catch {
+    return { year: d.getFullYear() + 56, month: d.getMonth() + 1 };
+  }
+}
+
+/**
+ * Nepal Time is UTC+05:45 with no daylight saving. SQLite `datetime('now')` and
+ * ISO fields store UTC, so presentation and export convert to this offset.
+ * Override with TIMEZONE_OFFSET_MINUTES for a deployment outside Nepal.
+ */
+const BUSINESS_OFFSET_MINUTES = Number(process.env.TIMEZONE_OFFSET_MINUTES ?? 345);
+
+function businessParts(value?: string | null): { day: string; time: string } | null {
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return { day: raw, time: '' };
+  let date: Date | null = null;
+  if (/([zZ]|[+-]\d{2}:?\d{2})$/.test(raw)) {
+    date = new Date(raw);
+  } else if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(raw)) {
+    const normalized = raw.replace(' ', 'T');
+    date = new Date(/T\d{2}:\d{2}$/.test(normalized) ? `${normalized}:00Z` : `${normalized}Z`);
+  }
+  if (!date || Number.isNaN(date.getTime())) return null;
+  const shifted = new Date(date.getTime() + BUSINESS_OFFSET_MINUTES * 60_000);
+  return {
+    day: `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`,
+    time: `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`,
+  };
+}
+
+/** UTC-stored timestamp in Nepal time, e.g. "2026-11-27 13:08". */
+export function formatNepalDateTime(value?: string | null): string {
+  const parts = businessParts(value);
+  if (!parts) return value ? String(value) : '';
+  return parts.time ? `${parts.day} ${parts.time}` : parts.day;
+}
+
+/** Nepal calendar date of a UTC timestamp (for BS conversion). */
+export function nepalDateISO(value?: string | null): string {
+  return businessParts(value)?.day ?? String(value ?? '').slice(0, 10);
+}
+
+/** Today's date in Nepal, independent of the server's timezone. */
+export function todayNepalISO(): string {
+  return nepalDateISO(new Date().toISOString());
+}
+
+export function periodLabel(from: string, to: string): string {
+  if (!from || !to || from === to) return formatDualDate(from || to);
+  return `${from} – ${to} (${formatBsDate(from)} – ${formatBsDate(to)})`;
 }
 
 export function hoursLabel(minutes: number): string {

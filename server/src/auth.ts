@@ -163,6 +163,13 @@ const WINDOW_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 10;
 
 export function checkLoginRate(ip: string, username: string) {
+  // Drop expired keys so a long-running server does not accumulate every
+  // username/IP pair ever attempted.
+  if (attempts.size > 2000) {
+    for (const [key, rec] of attempts) {
+      if (Date.now() - rec.firstAt >= WINDOW_MS) attempts.delete(key);
+    }
+  }
   const key = `${ip}|${username.toLowerCase()}`;
   const rec = attempts.get(key);
   if (rec && Date.now() - rec.firstAt < WINDOW_MS && rec.count >= MAX_ATTEMPTS) {

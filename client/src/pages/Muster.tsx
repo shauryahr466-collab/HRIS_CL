@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { download, hours, qs } from '../api';
+import { download, hours, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Field, Input, Notice, PageHeader, Select, Spinner, StatCard } from '../ui';
-import { bsMonthLabel } from '../bs';
+import { BS_MONTHS, bsMonthLabel, bsMonthName, currentBsYearMonth } from '../bs';
 
 const TOTALS: Array<[string, string]> = [
   ['P', 'P'],
@@ -21,18 +21,37 @@ const TOTALS: Array<[string, string]> = [
 
 export default function Muster() {
   const { has } = useAuth();
-  const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  const initialDate = today();
+  const [calendar, setCalendar] = useState<'ad' | 'bs'>('ad');
+  const [year, setYear] = useState(Number(initialDate.slice(0, 4)));
+  const [month, setMonth] = useState(Number(initialDate.slice(5, 7)));
+  const [bsPeriod, setBsPeriod] = useState(() => currentBsYearMonth());
   const [departmentId, setDepartmentId] = useState('');
   const [branchId, setBranchId] = useState('');
   const [employeeId, setEmployeeId] = useState('');
   const meta = useFetch<any>('/employees/options');
-  const path = useMemo(() => `/muster${qs({ year, month, departmentId, branchId, employeeId })}`, [year, month, departmentId, branchId, employeeId]);
+  const path = useMemo(
+    () =>
+      `/muster${qs({
+        calendar,
+        year: calendar === 'ad' ? year : '',
+        month: calendar === 'ad' ? month : '',
+        bsYear: calendar === 'bs' ? bsPeriod.year : '',
+        bsMonth: calendar === 'bs' ? bsPeriod.month : '',
+        departmentId,
+        branchId,
+        employeeId,
+      })}`,
+    [calendar, year, month, bsPeriod, departmentId, branchId, employeeId],
+  );
   const { data, loading, error } = useFetch<any>(path);
 
   const days: number = data?.days ?? 30;
   const monthName = new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+  const periodLabel =
+    calendar === 'bs'
+      ? `${bsMonthName(bsPeriod.month - 1)} ${bsPeriod.year} (BS)${data?.from ? ` · ${data.from} to ${data.to} (AD)` : ''}`
+      : `${monthName}${data?.from ? ` · ${bsMonthLabel(data.from)} (Bikram Sambat)` : ''}`;
   const codes = new Map<string, any>((data?.codes ?? []).map((c: any) => [c.code, c]));
 
   const totals = useMemo(() => {
@@ -45,13 +64,13 @@ export default function Muster() {
     <div className="stack">
       <PageHeader
         title="Monthly Muster Roll"
-        subtitle={`${monthName}${data?.from ? ` · ${bsMonthLabel(data.from)} (Bikram Sambat)` : ''} · generated from processed daily attendance`}
+        subtitle={`${periodLabel} · generated from processed daily attendance`}
         actions={
           <>
             {has('muster', 'export') ? (
               <>
-                <Button onClick={() => download(`/muster/export${qs({ year, month, departmentId, branchId, employeeId, format: 'xlsx' })}`, 'muster.xlsx')}>Export Excel</Button>
-                <Button onClick={() => download(`/muster/export${qs({ year, month, departmentId, branchId, employeeId, format: 'pdf' })}`, 'muster.pdf')}>Export PDF</Button>
+                <Button onClick={() => download(`/muster/export${qs({ calendar, year: calendar === 'ad' ? year : '', month: calendar === 'ad' ? month : '', bsYear: calendar === 'bs' ? bsPeriod.year : '', bsMonth: calendar === 'bs' ? bsPeriod.month : '', departmentId, branchId, employeeId, format: 'xlsx' })}`, 'muster.xlsx')}>Export Excel</Button>
+                <Button onClick={() => download(`/muster/export${qs({ calendar, year: calendar === 'ad' ? year : '', month: calendar === 'ad' ? month : '', bsYear: calendar === 'bs' ? bsPeriod.year : '', bsMonth: calendar === 'bs' ? bsPeriod.month : '', departmentId, branchId, employeeId, format: 'pdf' })}`, 'muster.pdf')}>Export PDF</Button>
               </>
             ) : null}
             <Button onClick={() => window.print()}>Print</Button>
@@ -60,16 +79,39 @@ export default function Muster() {
       />
 
       <div className="filters">
-        <label className="field"><span className="field-label">Year</span>
-          <Input type="number" value={year} onChange={(e) => setYear(Number(e.target.value) || now.getFullYear())} />
-        </label>
-        <label className="field"><span className="field-label">Month</span>
-          <Select value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-            {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-              <option key={m} value={m}>{new Date(2024, m - 1, 1).toLocaleString('en-US', { month: 'long' })}</option>
-            ))}
+        <label className="field"><span className="field-label">Calendar</span>
+          <Select value={calendar} onChange={(e) => setCalendar(e.target.value as 'ad' | 'bs')}>
+            <option value="ad">AD (Gregorian)</option>
+            <option value="bs">BS (Bikram Sambat)</option>
           </Select>
         </label>
+        {calendar === 'bs' ? (
+          <>
+            <label className="field"><span className="field-label">BS Year</span>
+              <Input type="number" value={bsPeriod.year} onChange={(e) => setBsPeriod({ ...bsPeriod, year: Number(e.target.value) || bsPeriod.year })} />
+            </label>
+            <label className="field"><span className="field-label">BS Month</span>
+              <Select value={bsPeriod.month} onChange={(e) => setBsPeriod({ ...bsPeriod, month: Number(e.target.value) })}>
+                {BS_MONTHS.map((name, i) => (
+                  <option key={name} value={i + 1}>{bsMonthName(i)} · {bsMonthName(i, 'ne')}</option>
+                ))}
+              </Select>
+            </label>
+          </>
+        ) : (
+          <>
+            <label className="field"><span className="field-label">Year</span>
+              <Input type="number" value={year} onChange={(e) => setYear(Number(e.target.value) || Number(initialDate.slice(0, 4)))} />
+            </label>
+            <label className="field"><span className="field-label">Month</span>
+              <Select value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                  <option key={m} value={m}>{new Date(2024, m - 1, 1).toLocaleString('en-US', { month: 'long' })}</option>
+                ))}
+              </Select>
+            </label>
+          </>
+        )}
         <label className="field"><span className="field-label">Department</span>
           <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
             <option value="">All departments</option>
@@ -161,7 +203,7 @@ export default function Muster() {
                 <tfoot>
                   <tr>
                     <td colSpan={5} className="name-col">TOTAL ({data.rows.length} employees)</td>
-                    {Array.from({ length: days }, () => <td key={Math.random()} />)}
+                    {Array.from({ length: days }, (_, i) => <td key={i} />)}
                     {TOTALS.map(([key]) => <td key={key}>{totals[key] ?? 0}</td>)}
                     <td>{hours(data.totals.otMinutes)}</td>
                     <td>{data.totals.paidDays}</td>

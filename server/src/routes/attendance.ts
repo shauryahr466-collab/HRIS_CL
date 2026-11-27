@@ -7,7 +7,7 @@ import { attendanceCodes, processAttendance } from '../services/attendance';
 import { adjustmentsFor, approveAttendance, correctAttendance, listRecon, reopenAttendance } from '../services/recon';
 import { employeeScope } from '../lib/scope';
 import { remapPunches, unmatchedDeviceUsers } from '../services/punches';
-import { addDays, isDateString, todayISO } from '../lib/dates';
+import { addDays, isDateString, todayNepalISO } from '../lib/dates';
 import { lastBackup } from '../services/backup';
 import { realtimeStatus } from '../realtime';
 
@@ -19,7 +19,7 @@ router.get('/attendance/codes', ah((_req, res) => {
 
 // ------------------------------------------------------------------ dashboard
 router.get('/dashboard', requirePermission('dashboard', 'view'), ah((req, res) => {
-  const date = isDateString(req.query.date) ? String(req.query.date) : todayISO();
+  const date = isDateString(req.query.date) ? String(req.query.date) : todayNepalISO();
   const scope = employeeScope(req.user, 'e');
   const scopeSql = scope.sql;
   const scopeParams = scope.params;
@@ -114,7 +114,7 @@ router.get('/dashboard', requirePermission('dashboard', 'view'), ah((req, res) =
     system: {
       lastBackup: lastBackup(),
       realtime: realtimeStatus(),
-      today: todayISO(),
+      today: todayNepalISO(),
     },
   });
 }));
@@ -170,8 +170,8 @@ router.post('/biometric/remap', requirePermission('biometric', 'edit'), ah((req,
 
 // ------------------------------------------------------------------ processing
 router.post('/processing/run', requirePermission('processing', 'edit'), ah((req, res) => {
-  const from = isDateString(req.body?.from) ? String(req.body.from) : addDays(todayISO(), -7);
-  const to = isDateString(req.body?.to) ? String(req.body.to) : todayISO();
+  const from = isDateString(req.body?.from) ? String(req.body.from) : addDays(todayNepalISO(), -7);
+  const to = isDateString(req.body?.to) ? String(req.body.to) : todayNepalISO();
   if (from > to) throw badRequest('From date cannot be after To date');
   const employeeIds = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.map(Number) : undefined;
   const summary = processAttendance({ from, to, employeeIds, includeManual: !!req.body?.includeManual });
@@ -298,8 +298,8 @@ router.get('/analysis/late-early', requirePermission('late_early', 'view'), ah((
   const pg = paging(req, 100, 1000);
   const result = listRecon(
     {
-      from: isDateString(req.query.from) ? String(req.query.from) : addDays(todayISO(), -7),
-      to: isDateString(req.query.to) ? String(req.query.to) : todayISO(),
+      from: isDateString(req.query.from) ? String(req.query.from) : addDays(todayNepalISO(), -7),
+      to: isDateString(req.query.to) ? String(req.query.to) : todayNepalISO(),
       departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
       branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
       employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
@@ -318,8 +318,8 @@ router.get('/analysis/late-early', requirePermission('late_early', 'view'), ah((
       `SELECT COALESCE(SUM(${mode === 'early' ? 'early_minutes' : 'late_minutes'}),0) AS m FROM attendance_daily a
         JOIN employees e ON e.id=a.employee_id
         WHERE a.work_date >= ? AND a.work_date <= ? AND ${mode === 'early' ? 'a.early_minutes' : 'a.late_minutes'} > 0`,
-      isDateString(req.query.from) ? String(req.query.from) : addDays(todayISO(), -7),
-      isDateString(req.query.to) ? String(req.query.to) : todayISO(),
+      isDateString(req.query.from) ? String(req.query.from) : addDays(todayNepalISO(), -7),
+      isDateString(req.query.to) ? String(req.query.to) : todayNepalISO(),
     )?.m ?? 0,
   };
   res.json({ ...result, summary, page: pg.page, pageSize: pg.pageSize });

@@ -88,12 +88,16 @@ export function qs(params: Record<string, unknown>): string {
   return parts.length ? `?${parts.join('&')}` : '';
 }
 
+import { businessDate, businessDateTime } from './bs';
+
 export const fmtTime = (v?: string | null) => (v ? v.slice(11, 16) : '—');
 export const fmtDate = (v?: string | null) => (v ? v.slice(0, 10) : '—');
-export const fmtDateTime = (v?: string | null) => (v ? v.replace('T', ' ').slice(0, 16) : '—');
+/** Stored UTC timestamps are shown in Nepal time (UTC+05:45). */
+export const fmtDateTime = (v?: string | null) => (v ? businessDateTime(v) || '—' : '—');
 export const hours = (minutes?: number | null) => {
   const m = Number(minutes || 0);
   return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
 };
-export const today = () => new Date().toISOString().slice(0, 10);
+/** Business date (Nepal), so a UTC browser never defaults to yesterday. */
+export const today = () => businessDate(new Date().toISOString());
 export const money = (n: number) => n.toLocaleString('en-IN');

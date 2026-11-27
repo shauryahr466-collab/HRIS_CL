@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, download, fmtDate, qs, hours } from '../api';
+import { api, download, qs, hours } from '../api';
 import { useDebounced, useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import {
-  Button, Card, DataTable, Field, Input, Modal, PageHeader, Pagination, Select, TextArea, useToast, StatusBadge as Badge, Column,
+  Button, Card, DataTable, DateField, Field, Input, Modal, PageHeader, Pagination, Select, TextArea, useToast, StatusBadge as Badge, Column,
 } from '../ui';
+import { dualDate } from '../bs';
 
 interface EmployeeRow {
   id: number;
@@ -305,8 +306,8 @@ export default function Employees() {
               <option value="separated">Separated</option>
             </Select>
           </Field>
-          <Field label="Date of Joining"><Input type="date" value={form.doj} onChange={(e) => setForm({ ...form, doj: e.target.value })} /></Field>
-          <Field label="Date of Leaving"><Input type="date" value={form.dol} onChange={(e) => setForm({ ...form, dol: e.target.value })} /></Field>
+          <DateField label="Date of Joining" value={form.doj} onChange={(v) => setForm({ ...form, doj: v })} />
+          <DateField label="Date of Leaving" value={form.dol} onChange={(v) => setForm({ ...form, dol: v })} />
           <Field label="Reporting Supervisor">
             <Select value={form.supervisorId} onChange={(e) => setForm({ ...form, supervisorId: e.target.value })}>
               <option value="">—</option>
@@ -374,7 +375,7 @@ export default function Employees() {
               <dt>Shift</dt><dd>{detail.data.employee.shift || '—'}</dd>
               <dt>Supervisor</dt><dd>{detail.data.employee.supervisor_name || '—'}</dd>
               <dt>HOD</dt><dd>{detail.data.employee.hod_name || '—'}</dd>
-              <dt>Date of joining</dt><dd>{fmtDate(detail.data.employee.doj)}</dd>
+              <dt>Date of joining</dt><dd>{detail.data.employee.doj ? dualDate(detail.data.employee.doj) : '—'}</dd>
               <dt>Contact</dt><dd>{[detail.data.employee.phone, detail.data.employee.email].filter(Boolean).join(' · ') || '—'}</dd>
             </dl>
             <h3>Recent attendance</h3>
@@ -433,12 +434,12 @@ export default function Employees() {
                     {(meta.data?.branches ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
                   </Select>
                 </Field>
-                <Field label="Effective date"><Input type="date" value={actionForm.effectiveDate} onChange={(e) => setActionForm({ ...actionForm, effectiveDate: e.target.value })} /></Field>
+                <DateField label="Effective date" value={actionForm.effectiveDate} onChange={(v) => setActionForm({ ...actionForm, effectiveDate: v })} />
                 <div style={{ gridColumn: '1 / -1' }}><Field label="Reason"><Input value={actionForm.reason} onChange={(e) => setActionForm({ ...actionForm, reason: e.target.value })} /></Field></div>
               </div>
             ) : (
               <div className="form-grid">
-                <Field label="Date of leaving" required><Input type="date" value={actionForm.date} onChange={(e) => setActionForm({ ...actionForm, date: e.target.value })} /></Field>
+                <DateField label="Date of leaving" required value={actionForm.date} onChange={(v) => setActionForm({ ...actionForm, date: v })} />
                 <div style={{ gridColumn: '1 / -1' }}><Field label="Reason"><Input value={actionForm.reason} onChange={(e) => setActionForm({ ...actionForm, reason: e.target.value })} /></Field></div>
               </div>
             )}

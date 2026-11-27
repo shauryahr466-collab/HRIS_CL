@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { api, fmtDateTime, qs, today } from '../api';
+import { api, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, Field, Input, Modal, Notice, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
+import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
+import { bsDateShort, dualDateTime } from '../bs';
 
 export default function ForceAttendance() {
   const toast = useToast();
@@ -38,7 +39,7 @@ export default function ForceAttendance() {
   }
 
   const columns: Column<any>[] = [
-    { key: 'work_date', header: 'Date' },
+    { key: 'work_date', header: 'Date (AD / BS)', render: (r) => (<span className="nowrap">{r.work_date}<br /><span className="small muted">{bsDateShort(r.work_date)} BS</span></span>) },
     { key: 'emp_code', header: 'Employee Code' },
     { key: 'employee_name', header: 'Employee Name' },
     { key: 'department', header: 'Department' },
@@ -46,10 +47,10 @@ export default function ForceAttendance() {
     { key: 'out_time', header: 'OUT', render: (r) => r.out_time ?? '—' },
     { key: 'reason', header: 'Reason', render: (r) => <span className="small">{r.reason}</span> },
     { key: 'status', header: 'Status', render: (r) => <span className={`badge tone-${r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'amber'}`}>{r.status}</span> },
-    { key: 'requested_at', header: 'Request Date', render: (r) => fmtDateTime(r.requested_at) },
+    { key: 'requested_at', header: 'Request Date', render: (r) => <span className="nowrap">{dualDateTime(r.requested_at)}</span> },
     { key: 'requested_by_name', header: 'Requested By', render: (r) => r.requested_by_name ?? '—' },
     { key: 'decided_by_name', header: 'Approved By', render: (r) => r.decided_by_name ?? '—' },
-    { key: 'decided_at', header: 'Approved On', render: (r) => (r.decided_at ? fmtDateTime(r.decided_at) : '—') },
+    { key: 'decided_at', header: 'Approved On', render: (r) => (r.decided_at ? <span className="nowrap">{dualDateTime(r.decided_at)}</span> : '—') },
     {
       key: 'actions',
       header: '',
@@ -87,7 +88,7 @@ export default function ForceAttendance() {
               {(meta.data?.supervisors ?? []).map((e: any) => <option key={e.id} value={e.id}>{e.emp_code} · {e.name}</option>)}
             </Select>
           </Field>
-          <Field label="Date" required><Input type="date" value={form.workDate} onChange={(e) => setForm({ ...form, workDate: e.target.value })} /></Field>
+          <DateField label="Date" required value={form.workDate} onChange={(v) => setForm({ ...form, workDate: v })} />
           <Field label="IN time"><Input type="time" value={form.inTime} onChange={(e) => setForm({ ...form, inTime: e.target.value })} /></Field>
           <Field label="OUT time"><Input type="time" value={form.outTime} onChange={(e) => setForm({ ...form, outTime: e.target.value })} /></Field>
           <div style={{ gridColumn: '1 / -1' }}>

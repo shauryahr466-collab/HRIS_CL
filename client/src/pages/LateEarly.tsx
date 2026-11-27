@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { download, hours, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, Input, PageHeader, Pagination, Select, StatCard } from '../ui';
+import { Button, Card, Column, DataTable, DateField, PageHeader, Pagination, Select, StatCard } from '../ui';
+import { bsDateShort } from '../bs';
 
 export default function LateEarly() {
   const { has } = useAuth();
@@ -20,7 +21,7 @@ export default function LateEarly() {
 
   const minutesKey = mode === 'late' ? 'late_minutes' : 'early_minutes';
   const columns: Column<any>[] = [
-    { key: 'work_date', header: 'Date' },
+    { key: 'work_date', header: 'Date (AD / BS)', render: (r) => (<span className="nowrap">{r.work_date}<br /><span className="small muted">{bsDateShort(r.work_date)} BS</span></span>) },
     { key: 'emp_code', header: 'Employee Code' },
     { key: 'employee_name', header: 'Employee Name' },
     { key: 'department', header: 'Department' },
@@ -66,8 +67,8 @@ export default function LateEarly() {
             <option value="early">Early-Out</option>
           </Select>
         </label>
-        <label className="field"><span className="field-label">From</span><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-        <label className="field"><span className="field-label">To</span><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <DateField label="From" compact value={from} onChange={setFrom} />
+        <DateField label="To" compact value={to} onChange={setTo} />
         <label className="field">
           <span className="field-label">Department</span>
           <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>

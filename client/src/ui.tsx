@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { adToBs, bsDateLabel, bsDateLabelNepali, bsToAd } from './bs';
 
 // ---------------------------------------------------------------- toasts
 type ToastKind = 'success' | 'error' | 'info';
@@ -110,6 +111,101 @@ export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
 }
 export function TextArea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <textarea {...props} className={`input textarea ${props.className ?? ''}`} />;
+}
+
+/**
+ * A date control that accepts either an AD picker or a typed Bikram Sambat date
+ * (YYYY-MM-DD) and always reports an AD date to the caller, while showing both
+ * calendars underneath in English and Nepali.
+ */
+export function DateField({
+  label,
+  value,
+  onChange,
+  required,
+  hint,
+  error,
+  className = '',
+  min,
+  max,
+  compact,
+}: {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  required?: boolean;
+  hint?: string;
+  error?: string;
+  className?: string;
+  min?: string;
+  max?: string;
+  /** Filter/header variant: no hint line, so it lines up with selects and buttons. */
+  compact?: boolean;
+}) {
+  const [bsText, setBsText] = useState(value ? adToBs(value) : '');
+  const [bsError, setBsError] = useState('');
+  const emitted = useRef('');
+
+  useEffect(() => {
+    if (value && value === emitted.current) return;
+    setBsText(value ? adToBs(value) : '');
+    setBsError('');
+  }, [value]);
+
+  function changeBs(text: string) {
+    setBsText(text);
+    if (!text.trim()) {
+      setBsError('');
+      return;
+    }
+    const ad = bsToAd(text);
+    if (!ad) {
+      setBsError('BS date must be YYYY-MM-DD (e.g. 2083-08-11)');
+      return;
+    }
+    setBsError('');
+    emitted.current = ad;
+    onChange(ad);
+  }
+
+  return (
+    <label className={`field date-field ${compact ? 'compact' : ''} ${className}`}>
+      {label ? (
+        <span className="field-label">
+          {label} {required ? <em>*</em> : null}
+        </span>
+      ) : null}
+      <div className="date-dual">
+        <input
+          type="date"
+          className="input"
+          value={value || ''}
+          min={min}
+          max={max}
+          required={required}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={label ? `${label} (AD)` : 'AD date'}
+        />
+        <input
+          className={`input date-bs ${bsError ? 'invalid' : ''}`}
+          value={bsText}
+          onChange={(e) => changeBs(e.target.value)}
+          placeholder="BS 2083-08-11"
+          inputMode="numeric"
+          title={value ? `${bsDateLabel(value)} BS (${bsDateLabelNepali(value)})` : 'Enter a Bikram Sambat date'}
+          aria-label={label ? `${label} (Bikram Sambat)` : 'Bikram Sambat date'}
+        />
+      </div>
+      {compact ? null : (
+        <span className={bsError ? 'field-error' : 'field-hint'}>
+          {bsError || (value ? `${bsDateLabel(value)} BS · ${bsDateLabelNepali(value)}` : 'AD or BS (YYYY-MM-DD)')}
+        </span>
+      )}
+      {bsError && compact ? <span className="field-error">{bsError}</span> : null}
+      {hint ? <span className="field-hint">{hint}</span> : null}
+      {error ? <span className="field-error">{error}</span> : null}
+    </label>
+  );
 }
 
 // ---------------------------------------------------------------- modal

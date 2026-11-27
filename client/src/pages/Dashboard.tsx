@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, fmtDateTime, hours, today } from '../api';
 import { useFetch, useRealtime } from '../hooks';
-import { Card, PageHeader, StatCard, Button, Spinner, Notice, StatusBadge } from '../ui';
+import { Card, DateField, PageHeader, StatCard, Button, Spinner, Notice, StatusBadge } from '../ui';
+import { dualDate } from '../bs';
 
 const CARD_DEFS: Array<{ key: string; label: string; tone: string; hint?: string }> = [
   { key: 'activeEmployees', label: 'Active Employees', tone: 'blue' },
@@ -41,10 +42,10 @@ export default function Dashboard() {
     <div className="stack">
       <PageHeader
         title="Operations Dashboard"
-        subtitle={`Live attendance position for ${date} · ${data.system.today === date ? 'today' : 'selected date'}`}
+        subtitle={`Live attendance position for ${dualDate(date)} · ${data.system.today === date ? 'today' : 'selected date'}`}
         actions={
           <>
-            <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 150 }} />
+            <DateField label="Date" compact value={date} onChange={setDate} />
             <Button onClick={reload}>Refresh</Button>
             <Link className="btn btn-primary" to="/reconciliation">Open Reconciliation</Link>
           </>

@@ -3,12 +3,12 @@ import { Link } from 'react-router-dom';
 import { api, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Field, Input, Notice, PageHeader, StatCard, useToast } from '../ui';
+import { Button, Card, DateField, Notice, PageHeader, StatCard, useToast } from '../ui';
 
 function addDays(date: string, days: number) {
-  const d = new Date(`${date}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = date.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
 export default function Processing() {
@@ -55,8 +55,8 @@ export default function Processing() {
               overnight handling and overtime rules, then writes one daily attendance row per employee per date.
             </p>
             <div className="form-grid">
-              <Field label="From date" required><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-              <Field label="To date" required><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+              <DateField label="From date" required value={from} onChange={setFrom} />
+              <DateField label="To date" required value={to} onChange={setTo} />
             </div>
             <label className="row small" style={{ gap: 7 }}>
               <input type="checkbox" checked={includeManual} onChange={(e) => setIncludeManual(e.target.checked)} />

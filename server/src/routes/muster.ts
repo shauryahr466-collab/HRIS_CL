@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requirePermission } from '../auth';
 import { ah, badRequest } from '../lib/http';
-import { hoursLabel, monthRange } from '../lib/dates';
+import { bsMonthRange, bsYearMonthLabel, formatBsDate, hoursLabel } from '../lib/dates';
 import { musterData } from '../services/muster';
 import { sendPdf, sendWorkbook, type ExportColumn } from '../services/export';
 import { audit } from '../lib/audit';
@@ -9,13 +9,55 @@ import { settingsMap } from '../db/seed';
 
 const router = Router();
 
-function filtersFrom(req: any) {
-  const year = Number(req.query.year) || new Date().getFullYear();
-  const month = Number(req.query.month) || new Date().getMonth() + 1;
+interface MusterFiltersInput {
+  year: number;
+  month: number;
+  from?: string;
+  to?: string;
+  calendar: 'ad' | 'bs';
+  bsYear?: number;
+  bsMonth?: number;
+  branchId?: number;
+  departmentId?: number;
+  employeeId?: number;
+  shiftId?: number;
+}
+
+function filtersFrom(req: any): MusterFiltersInput {
+  const calendar = String(req.query.calendar ?? 'ad').toLowerCase() === 'bs' ? 'bs' : 'ad';
+  let year = Number(req.query.year) || new Date().getFullYear();
+  let month = Number(req.query.month) || new Date().getMonth() + 1;
+  let from: string | undefined;
+  let to: string | undefined;
+  if (calendar === 'bs') {
+    const bsYear = Number(req.query.bsYear) || new Date().getFullYear() + 56;
+    const bsMonth = Number(req.query.bsMonth) || 1;
+    if (bsMonth < 1 || bsMonth > 12) throw badRequest('Invalid Bikram Sambat month');
+    if (bsYear < 1970 || bsYear > 2100) throw badRequest('Bikram Sambat year must be between 1970 and 2100');
+    const range = bsMonthRange(bsYear, bsMonth);
+    from = range.from;
+    to = range.to;
+    year = Number(range.from.slice(0, 4));
+    month = Number(range.from.slice(5, 7));
+    return {
+      year,
+      month,
+      from,
+      to,
+      calendar,
+      bsYear,
+      bsMonth,
+      branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
+      departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
+      employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+      shiftId: req.query.shiftId ? Number(req.query.shiftId) : undefined,
+    };
+  }
   if (month < 1 || month > 12) throw badRequest('Invalid month');
   return {
     year,
     month,
+    calendar,
     branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
     departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
     employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
@@ -64,10 +106,8 @@ function buildExport(req: any) {
     for (const code of ['P', 'PWO', 'P+OT', 'PPH', 'A', 'WO', 'PH', 'L', 'UL', 'MI', 'MD', 'SPF', 'REVIEW']) {
       row[`t_${code}`] = r.totals.counts[code] ?? 0;
     }
-    const { from } = monthRange(filters.year, filters.month);
-    const [fy, fm] = from.split('-').map(Number);
     for (let d = 1; d <= data.days; d++) {
-      const key = `${fy}-${String(fm).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const key = `${data.from.slice(0, 8)}${String(d).padStart(2, '0')}`;
       const cell = r.days[key];
       row[`d${d}`] = cell ? `${cell.code}${cell.late ? '*' : ''}` : '';
     }
@@ -85,6 +125,7 @@ function buildExport(req: any) {
     (totals as any)[`t_${code}`] = data.rows.reduce((a, r) => a + (r.totals.counts[code] ?? 0), 0);
   }
   const monthLabel = new Date(filters.year, filters.month - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+  const displayMonth = (filters as any).calendar === 'bs' ? bsYearMonthLabel((filters as any).bsYear, (filters as any).bsMonth) : monthLabel;
   const s = settingsMap();
   const signatories = data.signatories ?? {};
   return {
@@ -92,9 +133,10 @@ function buildExport(req: any) {
     rows,
     columns,
     totals,
-    title: `Monthly Muster Roll - ${monthLabel}`,
+    title: `Monthly Muster Roll - ${displayMonth}`,
     meta: [
-      `Company: ${s.company_name}   Month: ${monthLabel}   Days: ${data.days}`,
+      `Company: ${s.company_name}   Month: ${displayMonth}${(filters as any).calendar === 'bs' ? ' (Bikram Sambat)' : ''}   Days: ${data.days}`,
+      `AD period: ${data.from} to ${data.to}   |   BS period: ${formatBsDate(data.from)} to ${formatBsDate(data.to)}`,
       `Legend: P Present | PWO Present in Weekly Off | P+OT Present + Overtime | PPH Present in Public Holiday | A Absent | WO Weekly Off | PH Public Holiday | L Approved Leave | MI Miss In | MD Miss Out | SPF Single Punch | REVIEW Requires HR Verification | * Late`,
     ],
     signatures: [
@@ -109,29 +151,39 @@ router.get('/muster/export', requirePermission('muster', 'export'), ah(async (re
   const format = String(req.query.format ?? 'xlsx').toLowerCase();
   const built = buildExport(req);
   const filters = filtersFrom(req);
-  const base = `muster-${filters.year}-${String(filters.month).padStart(2, '0')}`;
+  const base =
+    filters.calendar === 'bs'
+      ? `muster-bs-${filters.bsYear}-${String(filters.bsMonth).padStart(2, '0')}`
+      : `muster-${filters.year}-${String(filters.month).padStart(2, '0')}`;
+  const company = settingsMap().company_name || 'Attendance Management System';
+  const subtitle = filters.calendar === 'bs' ? 'Bikram Sambat month (AD period in header)' : 'Gregorian month';
   if (format === 'pdf') {
     await sendPdf(res, `${base}.pdf`, {
       title: built.title,
+      subtitle,
       meta: built.meta,
       columns: built.columns,
       rows: built.rows,
+      totals: built.totals,
       orientation: 'landscape',
       signatures: built.signatures,
-      company: settingsMap().company_name,
+      company,
     });
   } else {
     await sendWorkbook(res, `${base}.xlsx`, {
       sheetName: 'Muster Roll',
       title: built.title,
+      subtitle,
       meta: built.meta,
       columns: built.columns,
       rows: built.rows,
       totals: built.totals,
       signatures: built.signatures,
+      orientation: 'landscape',
+      company,
     });
   }
-  audit(req, { module: 'muster', action: 'export', remarks: `${format.toUpperCase()} muster ${filters.month}/${filters.year}`, after: { format, filters } });
+  audit(req, { module: 'muster', action: 'export', remarks: `${format.toUpperCase()} muster ${base}`, after: { format, filters } });
 }));
 
 export default router;

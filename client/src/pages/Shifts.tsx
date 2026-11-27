@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, Field, Input, Modal, PageHeader, Select, useToast } from '../ui';
+import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, PageHeader, Select, useToast } from '../ui';
 
 const emptyShift = {
   code: '', name: '', startTime: '08:00', endTime: '17:00', breakMinutes: 60, minHours: 8, halfDayHours: 4,
@@ -107,7 +107,7 @@ export default function Shifts() {
           <p className="small muted mt8">Holidays are applied to every employee unless a shift-specific roster says otherwise.</p>
           {has('shifts', 'create') ? (
             <div className="form-grid mt16">
-              <Field label="Date"><Input type="date" value={holiday.date} onChange={(e) => setHoliday({ ...holiday, date: e.target.value })} /></Field>
+              <DateField label="Date" value={holiday.date} onChange={(v) => setHoliday({ ...holiday, date: v })} />
               <Field label="Holiday name"><Input value={holiday.name} onChange={(e) => setHoliday({ ...holiday, name: e.target.value })} placeholder="e.g. Vijaya Dashami" /></Field>
               <Field label="Type">
                 <Select value={holiday.type} onChange={(e) => setHoliday({ ...holiday, type: e.target.value })}>

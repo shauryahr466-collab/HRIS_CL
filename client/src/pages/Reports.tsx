@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { download, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Field, Input, Notice, PageHeader, Select, Spinner, StatCard } from '../ui';
+import { Button, Card, DateField, Field, Input, Notice, PageHeader, Select, Spinner } from '../ui';
+import { BS_MONTHS, bsMonthName, currentBsYearMonth } from '../bs';
 
 export default function Reports() {
   const { has } = useAuth();
@@ -12,18 +13,33 @@ export default function Reports() {
   const [date, setDate] = useState(today());
   const [from, setFrom] = useState(today());
   const [to, setTo] = useState(today());
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [month, setMonth] = useState(new Date().getMonth() + 1);
+  const initialDate = today();
+  const [year, setYear] = useState(Number(initialDate.slice(0, 4)));
+  const [month, setMonth] = useState(Number(initialDate.slice(5, 7)));
+  const [calendar, setCalendar] = useState<'ad' | 'bs'>('ad');
+  const [bsPeriod, setBsPeriod] = useState(() => currentBsYearMonth());
   const [departmentId, setDepartmentId] = useState('');
   const [branchId, setBranchId] = useState('');
   const [employeeId, setEmployeeId] = useState('');
 
   const def = (catalog.data?.reports ?? []).find((r: any) => r.id === selected);
   const needsMonth = !!def?.needsMonth;
+  const bsMode = needsMonth && calendar === 'bs';
 
   const query = useMemo(
-    () => ({ date: needsMonth ? '' : date, from: needsMonth ? '' : from, to: needsMonth ? '' : to, year: needsMonth ? year : '', month: needsMonth ? month : '', departmentId, branchId, employeeId }),
-    [needsMonth, date, from, to, year, month, departmentId, branchId, employeeId],
+    () => ({
+      date: needsMonth ? '' : date,
+      from: needsMonth ? '' : from,
+      to: needsMonth ? '' : to,
+      year: needsMonth && !bsMode ? year : '',
+      month: needsMonth && !bsMode ? month : '',
+      bsYear: bsMode ? bsPeriod.year : '',
+      bsMonth: bsMode ? bsPeriod.month : '',
+      departmentId,
+      branchId,
+      employeeId,
+    }),
+    [needsMonth, bsMode, date, from, to, year, month, bsPeriod, departmentId, branchId, employeeId],
   );
   const path = `/reports/${selected}${qs(query)}`;
   const { data, loading, error } = useFetch<any>(path, [path]);
@@ -91,18 +107,41 @@ export default function Reports() {
             <div className="filters" style={{ margin: 0 }}>
               {needsMonth ? (
                 <>
-                  <Field label="Year"><Input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} /></Field>
-                  <Field label="Month">
-                    <Select value={month} onChange={(e) => setMonth(Number(e.target.value))}>
-                      {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => <option key={m} value={m}>{new Date(2024, m - 1, 1).toLocaleString('en-US', { month: 'long' })}</option>)}
+                  <Field label="Calendar">
+                    <Select value={calendar} onChange={(e) => setCalendar(e.target.value as 'ad' | 'bs')}>
+                      <option value="ad">AD (Gregorian)</option>
+                      <option value="bs">BS (Bikram Sambat)</option>
                     </Select>
                   </Field>
+                  {calendar === 'bs' ? (
+                    <>
+                      <Field label="BS year">
+                        <Input type="number" value={bsPeriod.year} onChange={(e) => setBsPeriod({ ...bsPeriod, year: Number(e.target.value) })} />
+                      </Field>
+                      <Field label="BS month">
+                        <Select value={bsPeriod.month} onChange={(e) => setBsPeriod({ ...bsPeriod, month: Number(e.target.value) })}>
+                          {BS_MONTHS.map((name, i) => (
+                            <option key={name} value={i + 1}>{bsMonthName(i)} · {bsMonthName(i, 'ne')}</option>
+                          ))}
+                        </Select>
+                      </Field>
+                    </>
+                  ) : (
+                    <>
+                      <Field label="Year"><Input type="number" value={year} onChange={(e) => setYear(Number(e.target.value))} /></Field>
+                      <Field label="Month">
+                        <Select value={month} onChange={(e) => setMonth(Number(e.target.value))}>
+                          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => <option key={m} value={m}>{new Date(2024, m - 1, 1).toLocaleString('en-US', { month: 'long' })}</option>)}
+                        </Select>
+                      </Field>
+                    </>
+                  )}
                 </>
               ) : (
                 <>
-                  <Field label="Date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-                  <Field label="From"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-                  <Field label="To"><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+                  <DateField label="Date" compact value={date} onChange={setDate} />
+                  <DateField label="From" compact value={from} onChange={setFrom} />
+                  <DateField label="To" compact value={to} onChange={setTo} />
                 </>
               )}
               <Field label="Department">
