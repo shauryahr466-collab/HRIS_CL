@@ -23,6 +23,7 @@ import hrRoutes from './routes/hr';
 import musterRoutes from './routes/muster';
 import importRoutes from './routes/imports';
 import reportRoutes from './routes/reports';
+import overtimeRoutes from './routes/overtime';
 import systemRoutes from './routes/system';
 import pushRoutes from './routes/push';
 
@@ -71,6 +72,7 @@ app.use('/api', hrRoutes);
 app.use('/api', musterRoutes);
 app.use('/api', importRoutes);
 app.use('/api', reportRoutes);
+app.use('/api', overtimeRoutes);
 app.use('/api', systemRoutes);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found' }));

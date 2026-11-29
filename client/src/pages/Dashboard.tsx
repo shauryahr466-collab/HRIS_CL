@@ -25,7 +25,7 @@ export default function Dashboard() {
   const { data, loading, error, reload } = useFetch<any>(`/dashboard?date=${date}`, [date]);
 
   useRealtime((event) => {
-    if (['dashboard.refresh', 'attendance.processed', 'device.sync', 'attendance.approved', 'leaves.updated'].includes(event)) {
+    if (['dashboard.refresh', 'attendance.processed', 'device.sync', 'attendance.approved', 'leaves.updated', 'overtime.updated'].includes(event)) {
       reload();
     }
   });
@@ -69,7 +69,12 @@ export default function Dashboard() {
             hint={c.key === 'totalBiometricRecords' ? `${cards.biometricToday} punch(es) on ${date}` : undefined}
           />
         ))}
-        <StatCard label="Overtime Today" value={hours(cards.otMinutes)} tone="teal" hint="Total OT hours" />
+        <StatCard
+          label="Final OT Today"
+          value={hours(cards.otMinutes)}
+          tone="teal"
+          hint={`After OT reconciliation · bio OT ${hours(cards.bioOtMinutes)}${cards.otReconciled ? ` · ${cards.otReconciled} approved` : ''}`}
+        />
         <StatCard label="Finalized Today" value={cards.finalized} tone="green" hint="Locked records" />
       </div>
 

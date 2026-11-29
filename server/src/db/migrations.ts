@@ -459,6 +459,60 @@ UPDATE settings SET value = 'PPH' WHERE key = 'holiday_work_status' AND value = 
 `,
   },
   {
+    id: 4,
+    name: 'overtime_reconciliation',
+    sql: `
+CREATE TABLE overtime_recon (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL REFERENCES employees(id),
+  work_date TEXT NOT NULL,
+  bio_ot_minutes INTEGER NOT NULL DEFAULT 0,
+  supervisor_ot_minutes INTEGER NOT NULL DEFAULT 0,
+  gate_pass_minutes INTEGER NOT NULL DEFAULT 0,
+  final_ot_minutes INTEGER NOT NULL DEFAULT 0,
+  saving_minutes INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  remarks TEXT,
+  approval_remarks TEXT,
+  reopen_reason TEXT,
+  approved_by INTEGER REFERENCES users(id),
+  approved_at TEXT,
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (employee_id, work_date)
+);
+CREATE INDEX ix_ot_recon_date ON overtime_recon(work_date, status);
+
+-- Grant the new module to roles that already exist on upgraded databases. New
+-- databases receive these from SEED_ROLES when the roles are created.
+INSERT OR IGNORE INTO role_permissions (role_id, module_key, action)
+SELECT r.id, 'ot_reconciliation', g.action
+  FROM roles r
+  JOIN (
+    SELECT 'HR Administrator' AS role_name, 'view' AS action UNION ALL
+    SELECT 'HR Administrator', 'edit' UNION ALL
+    SELECT 'HR Administrator', 'export' UNION ALL
+    SELECT 'HR Administrator', 'approve' UNION ALL
+    SELECT 'HR Administrator', 'reject' UNION ALL
+    SELECT 'HR Officer', 'view' UNION ALL
+    SELECT 'HR Officer', 'edit' UNION ALL
+    SELECT 'HR Officer', 'export' UNION ALL
+    SELECT 'Supervisor', 'view' UNION ALL
+    SELECT 'Supervisor', 'edit' UNION ALL
+    SELECT 'Department HOD', 'view' UNION ALL
+    SELECT 'Department HOD', 'edit' UNION ALL
+    SELECT 'Department HOD', 'approve' UNION ALL
+    SELECT 'Department HOD', 'reject' UNION ALL
+    SELECT 'Payroll User', 'view' UNION ALL
+    SELECT 'Payroll User', 'export' UNION ALL
+    SELECT 'Management Viewer', 'view' UNION ALL
+    SELECT 'Auditor / Read Only', 'view' UNION ALL
+    SELECT 'Auditor / Read Only', 'export'
+  ) g ON g.role_name = r.name;
+`,
+  },
+  {
     id: 2,
     name: 'adms_heartbeats',
     sql: `

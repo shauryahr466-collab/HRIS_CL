@@ -107,10 +107,12 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
   const empIds = employees.map((e) => e.id);
   const attendance = empIds.length
     ? all<any>(
-        `SELECT employee_id, work_date, status_code, late_minutes, early_minutes, ot_minutes, worked_minutes
-           FROM attendance_daily
-          WHERE work_date >= ? AND work_date <= ?
-            AND employee_id IN (${empIds.map(() => '?').join(',')})`,
+        `SELECT a.employee_id, a.work_date, a.status_code, a.late_minutes, a.early_minutes,
+                COALESCE(o.final_ot_minutes, a.ot_minutes) AS ot_minutes, a.worked_minutes
+           FROM attendance_daily a
+           LEFT JOIN overtime_recon o ON o.employee_id = a.employee_id AND o.work_date = a.work_date AND o.status = 'approved'
+          WHERE a.work_date >= ? AND a.work_date <= ?
+            AND a.employee_id IN (${empIds.map(() => '?').join(',')})`,
         from,
         to,
         ...empIds,

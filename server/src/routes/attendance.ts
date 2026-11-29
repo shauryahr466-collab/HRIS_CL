@@ -40,12 +40,15 @@ router.get('/dashboard', requirePermission('dashboard', 'view'), ah((req, res) =
        SUM(CASE WHEN r.stage = 'supervisor' THEN 1 ELSE 0 END) AS pending_hod,
        SUM(CASE WHEN r.stage = 'hod' THEN 1 ELSE 0 END) AS pending_hr,
        SUM(CASE WHEN r.stage = 'finalized' THEN 1 ELSE 0 END) AS finalized,
-       COALESCE(SUM(a.ot_minutes),0) AS ot_minutes,
+       COALESCE(SUM(a.ot_minutes),0) AS bio_ot_minutes,
+       COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes,
+       SUM(CASE WHEN otr.id IS NOT NULL THEN 1 ELSE 0 END) AS ot_reconciled,
        COUNT(*) AS marked
      FROM attendance_daily a
      JOIN employees e ON e.id = a.employee_id
      JOIN attendance_codes c ON c.code = a.status_code
      LEFT JOIN recon_daily r ON r.employee_id = a.employee_id AND r.work_date = a.work_date
+     LEFT JOIN overtime_recon otr ON otr.employee_id = a.employee_id AND otr.work_date = a.work_date AND otr.status = 'approved'
      WHERE a.work_date = ? ${scopeSql}`,
     date, ...scopeParams,
   );
@@ -102,6 +105,8 @@ router.get('/dashboard', requirePermission('dashboard', 'view'), ah((req, res) =
       pendingHr: today?.pending_hr ?? 0,
       finalized: today?.finalized ?? 0,
       otMinutes: today?.ot_minutes ?? 0,
+      bioOtMinutes: today?.bio_ot_minutes ?? 0,
+      otReconciled: today?.ot_reconciled ?? 0,
       totalBiometricRecords: raw?.c ?? 0,
       biometricToday: raw?.today ?? 0,
       marked: today?.marked ?? 0,

@@ -50,8 +50,10 @@ export const simulatorAdapter: DeviceAdapter = {
     const now = new Date();
 
     for (const emp of employees) {
-      const rand = seededRandom(emp.id * 7919 + 13);
       for (let date = sinceDate; date <= untilDate; date = addDays(date, 1)) {
+        // Seed per employee and day: an overlapping re-read of the same day must
+        // reproduce exactly the same punches so duplicate detection can skip them.
+        const rand = seededRandom(emp.id * 7919 + Number(date.replace(/-/g, '')) * 31 + 13);
         const shift = (roster.get(`${emp.id}|${date}`) && shifts.get(roster.get(`${emp.id}|${date}`)!)) || (emp.shift_id && shifts.get(emp.shift_id)) || fallbackShift;
         if (!shift) continue;
         const wd = new Date(`${date}T00:00:00`).getDay();

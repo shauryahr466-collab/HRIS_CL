@@ -12,6 +12,7 @@ export const MODULES: ModuleDef[] = [
   { key: 'biometric', name: 'Biometric Attendance', sort: 4 },
   { key: 'processing', name: 'Attendance Processing', sort: 5 },
   { key: 'reconciliation', name: 'Daily Attendance Reconciliation', sort: 6 },
+  { key: 'ot_reconciliation', name: 'Overtime Reconciliation', sort: 20 },
   { key: 'late_early', name: 'Late-In / Early-Out Analysis', sort: 7 },
   { key: 'shifts', name: 'Shift Master', sort: 8 },
   { key: 'roster', name: 'Shift Roster', sort: 9 },
@@ -52,6 +53,7 @@ const ACTIONS_BY_MODULE: Record<string, Action[]> = {
   biometric: ['view', 'import', 'export', 'delete'],
   processing: ['view', 'edit', 'configure'],
   reconciliation: ['view', 'edit', 'import', 'export', 'approve', 'reject', 'reopen', 'finalize'],
+  ot_reconciliation: ['view', 'edit', 'export', 'approve', 'reject'],
   late_early: ['view', 'export'],
   shifts: ['view', 'create', 'edit', 'delete', 'configure'],
   roster: ['view', 'create', 'edit', 'delete', 'import', 'export', 'approve'],
@@ -88,6 +90,7 @@ const hrAdminModules: Record<string, Action[]> = {
   biometric: ['view', 'import', 'export', 'delete'],
   processing: ['view', 'edit', 'configure'],
   reconciliation: ['view', 'edit', 'import', 'export', 'approve', 'reject', 'reopen', 'finalize'],
+  ot_reconciliation: ['view', 'edit', 'export', 'approve', 'reject'],
   late_early: ['view', 'export'],
   shifts: ['view', 'create', 'edit', 'delete', 'configure'],
   roster: ['view', 'create', 'edit', 'delete', 'import', 'export', 'approve'],
@@ -108,6 +111,7 @@ const hrOfficerModules: Record<string, Action[]> = {
   biometric: ['view', 'export'],
   processing: ['view'],
   reconciliation: ['view', 'edit', 'import', 'export'],
+  ot_reconciliation: ['view', 'edit', 'export'],
   late_early: ['view', 'export'],
   shifts: ['view'],
   roster: ['view', 'create', 'edit', 'import', 'export'],
@@ -123,6 +127,7 @@ const supervisorModules: Record<string, Action[]> = {
   dashboard: ['view'],
   employees: ['view'],
   reconciliation: ['view', 'edit', 'approve'],
+  ot_reconciliation: ['view', 'edit'],
   late_early: ['view', 'export'],
   roster: ['view'],
   leaves: ['view', 'approve', 'reject'],
@@ -134,6 +139,7 @@ const supervisorModules: Record<string, Action[]> = {
 const hodModules: Record<string, Action[]> = {
   ...supervisorModules,
   reconciliation: ['view', 'edit', 'approve', 'reject', 'finalize'],
+  ot_reconciliation: ['view', 'edit', 'approve', 'reject'],
   force_attendance: ['view', 'create', 'approve', 'reject'],
 };
 
@@ -188,6 +194,7 @@ export const SEED_ROLES: SeedRole[] = [
       dashboard: ['view'],
       employees: ['view', 'export'],
       reconciliation: ['view', 'export'],
+      ot_reconciliation: ['view', 'export'],
       muster: ['view', 'export'],
       reports: ['view', 'export'],
       late_early: ['view', 'export'],
@@ -206,6 +213,7 @@ export const SEED_ROLES: SeedRole[] = [
       reports: ['view', 'export'],
       late_early: ['view'],
       reconciliation: ['view'],
+      ot_reconciliation: ['view'],
     },
   },
   {

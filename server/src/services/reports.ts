@@ -88,7 +88,8 @@ const detailColumns: ExportColumn[] = [
   { key: 'worked', header: 'Worked' },
   { key: 'late', header: 'Late (min)' },
   { key: 'early', header: 'Early (min)' },
-  { key: 'ot', header: 'OT' },
+  { key: 'bioOt', header: 'Bio OT' },
+  { key: 'ot', header: 'Final OT' },
   { key: 'status', header: 'Status' },
   { key: 'stage', header: 'Approval' },
   { key: 'remarks', header: 'Remarks', width: 26 },
@@ -98,7 +99,9 @@ function detailRows(ctx: ReportContext, extraWhere = '', extraParams: Array<stri
   const w = attWhere(ctx);
   const where = [w.sql, extraWhere].filter(Boolean).join(' AND ');
   const rows = all<any>(
-    `SELECT a.work_date, a.first_in, a.last_out, a.worked_minutes, a.ot_minutes, a.late_minutes, a.early_minutes,
+    `SELECT a.work_date, a.first_in, a.last_out, a.worked_minutes, a.ot_minutes,
+            COALESCE(otr.final_ot_minutes, a.ot_minutes) AS final_ot_minutes,
+            a.late_minutes, a.early_minutes,
             a.status_code, a.remarks, COALESCE(r.stage,'draft') AS stage,
             e.emp_code, e.name, e.designation, d.name AS department, b.name AS branch, s.name AS shift,
             c.name AS status_name
@@ -109,6 +112,7 @@ function detailRows(ctx: ReportContext, extraWhere = '', extraParams: Array<stri
        LEFT JOIN branches b ON b.id = e.branch_id
        LEFT JOIN shifts s ON s.id = a.shift_id
        LEFT JOIN recon_daily r ON r.employee_id = a.employee_id AND r.work_date = a.work_date
+       LEFT JOIN overtime_recon otr ON otr.employee_id = a.employee_id AND otr.work_date = a.work_date AND otr.status = 'approved'
       WHERE ${where}
       ORDER BY a.work_date DESC, e.emp_code
       LIMIT ?`,
@@ -130,7 +134,8 @@ function detailRows(ctx: ReportContext, extraWhere = '', extraParams: Array<stri
     worked: hoursLabel(r.worked_minutes),
     late: r.late_minutes || 0,
     early: r.early_minutes || 0,
-    ot: otHours(r.ot_minutes),
+    bioOt: otHours(r.ot_minutes),
+    ot: otHours(r.final_ot_minutes),
     status: r.status_code,
     statusName: r.status_name,
     stage: includeStage ? r.stage : '',
@@ -162,10 +167,12 @@ export const REPORTS: ReportDefinition[] = [
                 SUM(CASE WHEN a.status_code = 'MP' THEN 1 ELSE 0 END) AS missing,
                 SUM(CASE WHEN a.late_minutes > 0 THEN 1 ELSE 0 END) AS late,
                 SUM(CASE WHEN a.early_minutes > 0 THEN 1 ELSE 0 END) AS early,
-                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+                COALESCE(SUM(a.ot_minutes),0) AS bio_ot_minutes,
+                COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes
            FROM attendance_daily a
            JOIN employees e ON e.id = a.employee_id
            JOIN attendance_codes c ON c.code = a.status_code
+           LEFT JOIN overtime_recon otr ON otr.employee_id = a.employee_id AND otr.work_date = a.work_date AND otr.status = 'approved'
           WHERE ${w.sql}
           GROUP BY a.work_date ORDER BY a.work_date`,
         ...w.params,
@@ -183,6 +190,7 @@ export const REPORTS: ReportDefinition[] = [
         missing: r.missing,
         late: r.late,
         early: r.early,
+        bioOt: hoursLabel(r.bio_ot_minutes),
         ot: hoursLabel(r.ot_minutes),
       }));
       return {
@@ -199,7 +207,8 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'missing', header: 'Missing Punch' },
           { key: 'late', header: 'Late-In' },
           { key: 'early', header: 'Early-Out' },
-          { key: 'ot', header: 'OT Hours' },
+          { key: 'bioOt', header: 'Bio OT' },
+          { key: 'ot', header: 'Final OT' },
         ],
         rows: out,
         totals: {
@@ -302,11 +311,13 @@ export const REPORTS: ReportDefinition[] = [
                 SUM(CASE WHEN a.status_code='PH' THEN 1 ELSE 0 END) AS holiday,
                 SUM(CASE WHEN a.late_minutes>0 THEN 1 ELSE 0 END) AS late,
                 SUM(CASE WHEN a.early_minutes>0 THEN 1 ELSE 0 END) AS early,
-                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+                COALESCE(SUM(a.ot_minutes),0) AS bio_ot_minutes,
+                COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes
            FROM attendance_daily a
            JOIN employees e ON e.id=a.employee_id
            JOIN attendance_codes c ON c.code=a.status_code
            LEFT JOIN departments d ON d.id=e.department_id
+           LEFT JOIN overtime_recon otr ON otr.employee_id=a.employee_id AND otr.work_date=a.work_date AND otr.status='approved'
           WHERE ${w.sql}
           GROUP BY d.id ORDER BY department`,
         ...w.params,
@@ -322,7 +333,8 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'holiday', header: 'Holiday' },
           { key: 'late', header: 'Late-In' },
           { key: 'early', header: 'Early-Out' },
-          { key: 'ot', header: 'OT Hours' },
+          { key: 'bioOt', header: 'Bio OT' },
+          { key: 'ot', header: 'Final OT' },
         ],
         rows: rows.map((r) => ({
           department: r.department,
@@ -334,6 +346,7 @@ export const REPORTS: ReportDefinition[] = [
           holiday: r.holiday,
           late: r.late,
           early: r.early,
+          bioOt: hoursLabel(r.bio_ot_minutes),
           ot: hoursLabel(r.ot_minutes),
         })),
       };
@@ -350,10 +363,12 @@ export const REPORTS: ReportDefinition[] = [
         `SELECT COALESCE(b.name,'(Unassigned)') AS branch, COUNT(DISTINCT e.id) AS employees, COUNT(*) AS marked,
                 SUM(CASE WHEN c.is_present=1 THEN 1 ELSE 0 END) AS present,
                 SUM(CASE WHEN a.status_code='A' THEN 1 ELSE 0 END) AS absent,
-                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+                COALESCE(SUM(a.ot_minutes),0) AS bio_ot_minutes,
+                COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes
            FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
            JOIN attendance_codes c ON c.code=a.status_code
            LEFT JOIN branches b ON b.id=e.branch_id
+           LEFT JOIN overtime_recon otr ON otr.employee_id=a.employee_id AND otr.work_date=a.work_date AND otr.status='approved'
           WHERE ${w.sql} GROUP BY b.id ORDER BY branch`,
         ...w.params,
       );
@@ -364,9 +379,10 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'marked', header: 'Marked Days' },
           { key: 'present', header: 'Present' },
           { key: 'absent', header: 'Absent' },
-          { key: 'ot', header: 'OT Hours' },
+          { key: 'bioOt', header: 'Bio OT' },
+          { key: 'ot', header: 'Final OT' },
         ],
-        rows: rows.map((r) => ({ ...r, ot: hoursLabel(r.ot_minutes) })),
+        rows: rows.map((r) => ({ ...r, bioOt: hoursLabel(r.bio_ot_minutes), ot: hoursLabel(r.ot_minutes) })),
       };
     },
   },
@@ -502,13 +518,14 @@ export const REPORTS: ReportDefinition[] = [
                 SUM(CASE WHEN a.status_code='MP' THEN 1 ELSE 0 END) AS missing,
                 SUM(CASE WHEN a.late_minutes>0 THEN 1 ELSE 0 END) AS late,
                 SUM(CASE WHEN a.early_minutes>0 THEN 1 ELSE 0 END) AS early,
-                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes,
+                COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes,
                 COALESCE(SUM(c.paid_factor),0) AS paid_days
            FROM attendance_daily a
            JOIN employees e ON e.id=a.employee_id
            JOIN attendance_codes c ON c.code=a.status_code
            LEFT JOIN departments d ON d.id=e.department_id
            LEFT JOIN shifts s ON s.id=e.shift_id
+           LEFT JOIN overtime_recon otr ON otr.employee_id=a.employee_id AND otr.work_date=a.work_date AND otr.status='approved'
           WHERE ${w.sql}
           GROUP BY e.id ORDER BY d.name, e.emp_code`,
         ...w.params,
@@ -530,7 +547,7 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'missing', header: 'Missing Punch' },
           { key: 'late', header: 'Late-In' },
           { key: 'early', header: 'Early-Out' },
-          { key: 'ot', header: 'OT Hours' },
+          { key: 'ot', header: 'Final OT Hours' },
           { key: 'paidDays', header: 'Paid Days' },
         ],
         rows: rows.map((r) => ({
@@ -567,11 +584,13 @@ export const REPORTS: ReportDefinition[] = [
                 SUM(CASE WHEN a.status_code='A' THEN 1 ELSE 0 END) AS absent,
                 SUM(CASE WHEN a.status_code='WO' THEN 1 ELSE 0 END) AS weekly_off,
                 SUM(CASE WHEN a.status_code='PH' THEN 1 ELSE 0 END) AS holiday,
-                COALESCE(SUM(a.ot_minutes),0) AS ot_minutes,
+                COALESCE(SUM(a.ot_minutes),0) AS bio_ot_minutes,
+                COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes,
                 COALESCE(SUM(c.paid_factor),0) AS paid_days
            FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
            JOIN attendance_codes c ON c.code=a.status_code
            LEFT JOIN departments d ON d.id=e.department_id
+           LEFT JOIN overtime_recon otr ON otr.employee_id=a.employee_id AND otr.work_date=a.work_date AND otr.status='approved'
           WHERE ${w.sql} GROUP BY d.id ORDER BY department`,
         ...w.params,
       );
@@ -583,10 +602,11 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'absent', header: 'Absent' },
           { key: 'weeklyOff', header: 'Weekly Off' },
           { key: 'holiday', header: 'Holiday' },
-          { key: 'ot', header: 'OT Hours' },
+          { key: 'bioOt', header: 'Bio OT' },
+          { key: 'ot', header: 'Final OT' },
           { key: 'paidDays', header: 'Paid Days' },
         ],
-        rows: rows.map((r) => ({ ...r, ot: hoursLabel(r.ot_minutes), paidDays: Math.round(r.paid_days * 100) / 100 })),
+        rows: rows.map((r) => ({ ...r, bioOt: hoursLabel(r.bio_ot_minutes), ot: hoursLabel(r.ot_minutes), paidDays: Math.round(r.paid_days * 100) / 100 })),
       };
     },
   },
@@ -600,11 +620,12 @@ export const REPORTS: ReportDefinition[] = [
       const w = attWhere(ctx);
       const rows = all<any>(
         `SELECT e.emp_code, e.name, d.name AS department, s.name AS shift,
-                COUNT(*) AS ot_days, COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+                COUNT(*) AS ot_days, COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes
            FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
            LEFT JOIN departments d ON d.id=e.department_id
            LEFT JOIN shifts s ON s.id=e.shift_id
-          WHERE ${w.sql} AND a.ot_minutes > 0
+           LEFT JOIN overtime_recon otr ON otr.employee_id=a.employee_id AND otr.work_date=a.work_date AND otr.status='approved'
+          WHERE ${w.sql} AND COALESCE(otr.final_ot_minutes, a.ot_minutes) > 0
           GROUP BY e.id ORDER BY ot_minutes DESC`,
         ...w.params,
       );
@@ -615,10 +636,127 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'department', header: 'Department' },
           { key: 'shift', header: 'Shift' },
           { key: 'otDays', header: 'OT Days' },
-          { key: 'ot', header: 'Total OT Hours' },
+          { key: 'ot', header: 'Total Final OT Hours' },
         ],
         rows: rows.map((r) => ({ ...r, ot: hoursLabel(r.ot_minutes) })),
         totals: { empCode: `${rows.length} employee(s)`, otDays: sumBy(rows, 'ot_days'), ot: hoursLabel(sumBy(rows, 'ot_minutes')) },
+      };
+    },
+  },
+  {
+    id: 'overtime_recon',
+    name: 'Overtime Reconciliation (Final Eligibility)',
+    group: 'Monthly',
+    description: 'Bio OT compared with supervisor OT and gate pass; final payable OT and HR saving.',
+    run(ctx) {
+      const { from, to } = dateRange(ctx);
+      const where = ['o.work_date >= ?', 'o.work_date <= ?'];
+      const params: Array<string | number> = [from, to];
+      if (ctx.departmentId) {
+        where.push('e.department_id = ?');
+        params.push(ctx.departmentId);
+      }
+      if (ctx.branchId) {
+        where.push('e.branch_id = ?');
+        params.push(ctx.branchId);
+      }
+      if (ctx.employeeId) {
+        where.push('o.employee_id = ?');
+        params.push(ctx.employeeId);
+      }
+      const scope = employeeScope(ctx.user, 'e');
+      if (scope.sql) {
+        where.push(scope.sql.replace(/^\s*AND\s*/, ''));
+        params.push(...scope.params);
+      }
+      const dbRows = all<any>(
+        `SELECT o.work_date, o.bio_ot_minutes, o.supervisor_ot_minutes, o.gate_pass_minutes,
+                o.final_ot_minutes, o.saving_minutes, o.status, o.remarks, o.approval_remarks,
+                o.approved_at, e.emp_code, e.name, d.name AS department, s.name AS shift,
+                ua.full_name AS approved_by
+           FROM overtime_recon o
+           JOIN employees e ON e.id = o.employee_id
+           JOIN attendance_daily a ON a.employee_id = o.employee_id AND a.work_date = o.work_date
+           LEFT JOIN departments d ON d.id = e.department_id
+           LEFT JOIN shifts s ON s.id = a.shift_id
+           LEFT JOIN users ua ON ua.id = o.approved_by
+          WHERE ${where.join(' AND ')}
+          ORDER BY o.work_date DESC, e.emp_code
+          LIMIT 20000`,
+        ...params,
+      );
+      const rows = dbRows.map((r) => {
+        const bio = Number(r.bio_ot_minutes) || 0;
+        const supervisor = Number(r.supervisor_ot_minutes) || 0;
+        const gatePass = Number(r.gate_pass_minutes) || 0;
+        const compared = Math.min(bio, supervisor);
+        const gateDeduction = Math.min(gatePass, compared);
+        const finalOt = Number(r.final_ot_minutes) || 0;
+        return {
+          workDate: r.work_date,
+          bsDate: adToBs(r.work_date),
+          empCode: r.emp_code,
+          employeeName: r.name,
+          department: r.department ?? '',
+          shift: r.shift ?? '',
+          bioOtMinutes: bio,
+          supervisorOtMinutes: supervisor,
+          gatePassMinutes: gatePass,
+          comparedMinutes: compared,
+          gateDeductionMinutes: gateDeduction,
+          finalOtMinutes: finalOt,
+          supervisorCutMinutes: Math.max(0, bio - supervisor),
+          hrSavingMinutes: Math.max(0, bio - supervisor),
+          status: r.status === 'approved' ? 'Approved' : r.status === 'rejected' ? 'Rejected' : 'Pending',
+          approvedBy: r.approved_by ?? '',
+          approvedAt: r.approved_at ? formatNepalDateTime(r.approved_at) : '',
+          remarks: [r.remarks, r.approval_remarks].filter(Boolean).join(' · '),
+        };
+      });
+      const total = (key: string) => rows.reduce((acc, r: any) => acc + Number(r[key] ?? 0), 0);
+      return {
+        columns: [
+          { key: 'workDate', header: 'Date (AD)' },
+          { key: 'bsDate', header: 'Date (BS)' },
+          { key: 'empCode', header: 'Employee Code' },
+          { key: 'employeeName', header: 'Employee Name', width: 24 },
+          { key: 'department', header: 'Department' },
+          { key: 'shift', header: 'Shift' },
+          { key: 'bioOt', header: 'Bio OT' },
+          { key: 'supervisorOt', header: 'Supervisor OT' },
+          { key: 'gatePass', header: 'Gate Pass' },
+          { key: 'compared', header: 'Compared (Min)' },
+          { key: 'gateDeduction', header: 'Gate Pass Deduction' },
+          { key: 'finalOt', header: 'Final OT' },
+          { key: 'supervisorCut', header: 'Supervisor Cut' },
+          { key: 'hrSaving', header: 'HR Saving' },
+          { key: 'status', header: 'Status' },
+          { key: 'approvedBy', header: 'Approved By' },
+          { key: 'approvedAt', header: 'Approved On' },
+          { key: 'remarks', header: 'Remarks', width: 26 },
+        ],
+        rows: rows.map((r) => ({
+          ...r,
+          bioOt: hoursLabel(r.bioOtMinutes),
+          supervisorOt: hoursLabel(r.supervisorOtMinutes),
+          gatePass: hoursLabel(r.gatePassMinutes),
+          compared: r.comparedMinutes,
+          gateDeduction: r.gateDeductionMinutes,
+          finalOt: hoursLabel(r.finalOtMinutes),
+          supervisorCut: hoursLabel(r.supervisorCutMinutes),
+          hrSaving: hoursLabel(r.hrSavingMinutes),
+        })),
+        totals: {
+          employeeName: `${rows.length} row(s)`,
+          bioOt: hoursLabel(total('bioOtMinutes')),
+          supervisorOt: hoursLabel(total('supervisorOtMinutes')),
+          gatePass: hoursLabel(total('gatePassMinutes')),
+          compared: total('comparedMinutes'),
+          gateDeduction: total('gateDeductionMinutes'),
+          finalOt: hoursLabel(total('finalOtMinutes')),
+          supervisorCut: hoursLabel(total('supervisorCutMinutes')),
+          hrSaving: hoursLabel(total('hrSavingMinutes')),
+        },
       };
     },
   },

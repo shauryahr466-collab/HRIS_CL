@@ -43,6 +43,8 @@ async function main() {
   const scope = await import('../src/lib/scope.js');
   const calendar = await import('../src/lib/dates.js');
   const exporter = await import('../src/services/export.js');
+  const muster = await import('../src/services/muster.js');
+  const reports = await import('../src/services/reports.js');
   const ExcelJS = (await import('exceljs')).default;
 
   db.runMigrations();
@@ -454,6 +456,97 @@ async function main() {
     });
     assert.equal(buf.slice(0, 5).toString(), '%PDF-');
     assert.ok(buf.length > 800, 'PDF is unexpectedly small');
+  });
+
+  console.log('\n[9] Overtime reconciliation');
+  const overtime = await import('../src/services/overtime.js');
+  await test('final OT uses the lower of bio/supervisor OT, then deducts gate pass', () => {
+    const calc = overtime.calculateOvertime(120, 90, 15);
+    assert.equal(calc.comparedMinutes, 90);
+    assert.equal(calc.gatePassDeductionMinutes, 15);
+    assert.equal(calc.finalOtMinutes, 75);
+    assert.equal(calc.supervisorCutMinutes, 30);
+    assert.equal(calc.hrSavingMinutes, 30);
+
+    const gateHeavy = overtime.calculateOvertime(60, 60, 90);
+    assert.equal(gateHeavy.gatePassDeductionMinutes, 60);
+    assert.equal(gateHeavy.finalOtMinutes, 0);
+    assert.equal(gateHeavy.hrSavingMinutes, 0);
+
+    const supervisorWins = overtime.calculateOvertime(45, 90, 0);
+    assert.equal(supervisorWins.finalOtMinutes, 45);
+    assert.equal(supervisorWins.hrSavingMinutes, 0);
+  });
+
+  await test('overtime is saved, approved, locked and reopened for correction', () => {
+    db.run(
+      `INSERT INTO attendance_daily (employee_id, work_date, status_code, first_in, last_out, worked_minutes, ot_minutes)
+       VALUES (?, '2026-12-01', 'P+OT', '2026-12-01 07:55:00', '2026-12-01 21:00:00', 720, 120)`,
+      eNormal,
+    );
+    const saved = overtime.saveOvertimeRecon(
+      { employeeId: eNormal, workDate: '2026-12-01', supervisorOtMinutes: 90, gatePassMinutes: 15, remarks: 'Evening gate pass' },
+      admin,
+    );
+    assert.equal(saved.final_ot_minutes, 75);
+    assert.equal(saved.hr_saving_minutes, 30);
+
+    const listed = overtime.listOvertimeRecon({ from: '2026-12-01', to: '2026-12-01', employeeId: eNormal }, admin);
+    assert.equal(listed.total, 1);
+    assert.equal(listed.rows[0].status, 'pending');
+    assert.equal(listed.summary.pending, 1);
+    assert.equal(listed.summary.finalOtMinutes, 75);
+    assert.equal(listed.summary.hrSavingMinutes, 30);
+
+    const approved = overtime.decideOvertimeRecon(
+      { action: 'approve', items: [{ employeeId: eNormal, workDate: '2026-12-01' }], remarks: 'Approved' },
+      admin,
+    );
+    assert.equal(approved.updated, 1);
+    assert.throws(
+      () => overtime.saveOvertimeRecon({ employeeId: eNormal, workDate: '2026-12-01', supervisorOtMinutes: 30 }, admin),
+      /locked/i,
+    );
+
+    const reopened = overtime.decideOvertimeRecon(
+      { action: 'reopen', items: [{ employeeId: eNormal, workDate: '2026-12-01' }], remarks: 'Correct gate pass' },
+      admin,
+    );
+    assert.equal(reopened.updated, 1);
+    const after = overtime.listOvertimeRecon({ from: '2026-12-01', to: '2026-12-01', employeeId: eNormal }, admin);
+    assert.equal(after.rows[0].status, 'pending');
+    assert.equal(after.rows[0].final_ot_minutes, 75);
+  });
+
+  await test('approved final OT flows into the monthly muster roll', () => {
+    overtime.decideOvertimeRecon({ action: 'approve', items: [{ employeeId: eNormal, workDate: '2026-12-01' }] }, admin);
+    const month = muster.musterData({ year: 2026, month: 12, departmentId: undefined, branchId: undefined, employeeId: eNormal } as any);
+    const row = month.rows.find((r: any) => r.employeeId === eNormal);
+    assert.ok(row, 'muster row missing');
+    assert.equal(row.totals.otMinutes, 75);
+
+    const monthly = reports.runReport('employee_monthly', { year: 2026, month: 12, employeeId: eNormal, user: admin });
+    const reportRow = monthly.rows.find((r: any) => r.empCode === 'T001');
+    assert.ok(reportRow, 'monthly report row missing');
+    assert.equal(reportRow.ot, '1:15');
+  });
+
+  await test('approved final OT flows into daily reports and the full export', () => {
+    const daily = reports.runReport('daily_summary', { from: '2026-12-01', to: '2026-12-01', user: admin });
+    const day = daily.rows.find((r: any) => r.date === '2026-12-01');
+    assert.ok(day, 'daily summary row missing');
+    assert.equal(day.bioOt, '2:00');
+    assert.equal(day.ot, '1:15');
+
+    const detail = reports.runReport('daily_detail', { date: '2026-12-01', employeeId: eNormal, user: admin });
+    const detailRow = detail.rows.find((r: any) => r.empCode === 'T001');
+    assert.ok(detailRow, 'daily detail row missing');
+    assert.equal(detailRow.bioOt, '2:00');
+    assert.equal(detailRow.ot, '1:15');
+
+    const exported = overtime.exportOvertimeRecon({ from: '2026-12-01', to: '2026-12-01' }, admin);
+    assert.equal(exported.rows.length, 1);
+    assert.equal(exported.summary.finalOtMinutes, 75);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -11,6 +11,7 @@ import Devices from './pages/Devices';
 import Biometric from './pages/Biometric';
 import Processing from './pages/Processing';
 import Reconciliation from './pages/Reconciliation';
+import OvertimeReconciliation from './pages/OvertimeReconciliation';
 import LateEarly from './pages/LateEarly';
 import Shifts from './pages/Shifts';
 import Roster from './pages/Roster';
@@ -46,6 +47,7 @@ const NAV: NavGroup[] = [
       { to: '/biometric', label: 'Biometric Records', module: 'biometric', icon: '⌚' },
       { to: '/processing', label: 'Attendance Processing', module: 'processing', icon: '⚙' },
       { to: '/reconciliation', label: 'Daily Reconciliation', module: 'reconciliation', icon: '☑' },
+      { to: '/ot-reconciliation', label: 'OT Reconciliation', module: 'ot_reconciliation', icon: '⚖' },
       { to: '/late-early', label: 'Late-In / Early-Out', module: 'late_early', icon: '⏱' },
       { to: '/muster', label: 'Monthly Muster Roll', module: 'muster', icon: '▦' },
     ],
@@ -298,6 +300,7 @@ function Shell() {
             <Route path="/biometric" element={<RequireModule module="biometric"><Biometric /></RequireModule>} />
             <Route path="/processing" element={<RequireModule module="processing"><Processing /></RequireModule>} />
             <Route path="/reconciliation" element={<RequireModule module="reconciliation"><Reconciliation /></RequireModule>} />
+            <Route path="/ot-reconciliation" element={<RequireModule module="ot_reconciliation"><OvertimeReconciliation /></RequireModule>} />
             <Route path="/late-early" element={<RequireModule module="late_early"><LateEarly /></RequireModule>} />
             <Route path="/shifts" element={<RequireModule module="shifts"><Shifts /></RequireModule>} />
             <Route path="/roster" element={<RequireModule module="roster"><Roster /></RequireModule>} />
