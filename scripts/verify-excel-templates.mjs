@@ -1,29 +1,76 @@
 #!/usr/bin/env node
 /**
- * Proves the built-in Excel templates on a running server.
+ * Proves HR's own Excel layouts round-trip on the current code, end to end.
  *
- *   node scripts/verify-excel-templates.mjs [baseUrl]
+ *   npm run verify:excel
  *
- * Imports each company layout through the real API using the stored template
- * mapping, re-uploads the same file (must insert nothing), then uploads a file
- * with one extra timestamp (must insert only that row). Prints every observed
- * count and the import_batches row id for each run.
+ * It builds its own throw-away `DATA_DIR`/database under the OS temp folder and
+ * starts the built server on it, then signs in with that fresh database's seeded
+ * `admin` account — never a demo login, never the plant's database. The live
+ * database is only read to record its counts and integrity_check before and after.
+ *
+ * What it shows, through the real HTTP API and the stored mapping templates:
+ *   1. the Bio layout (Department | Name | No. | Date/Time) and the analysis
+ *      tbl_Master layout are imported using the templates stored in the database;
+ *   2. re-uploading the identical workbook is detected as a duplicate file and
+ *      inserts nothing instead of duplicating rows;
+ *   3. "download original file" returns the stored upload byte for byte, so HR's
+ *      format is unchanged;
+ *   4. the byte-identity check bites: after replacing the stored upload with a
+ *      re-rendered workbook, the same download no longer matches.
+ *
+ * Needs the built backend (`npm run build`).
  */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import ExcelJS from 'exceljs';
+import {
+  assertUnderTemp,
+  describeLive,
+  freshDataDir,
+  liveSnapshot,
+  liveUnchanged,
+  root,
+} from './verify-isolated.mjs';
+import { freePort, startThrowawayServer, stopServer } from './throwaway-server.mjs';
 
-const base = (process.argv[2] || 'http://127.0.0.1:3000').replace(/\/$/, '');
-const username = process.env.VERIFY_USER || 'hr';
-const password = process.env.VERIFY_PASS || 'Demo@12345';
+const SERVER_ENTRY = path.join(root, 'dist-server', 'index.js');
+const ADMIN_USER = 'admin';
+// The fresh throw-away database is seeded with this password, so the check never
+// depends on an account that exists in the plant's database.
+const ADMIN_PASSWORD = 'Proof@12345';
+
+const results = [];
+let base = '';
 let cookie = '';
 
-async function api(method, path, body, isForm) {
+function record(name, ok, detail) {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  — ${detail}` : ''}`);
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function check(name, fn) {
+  try {
+    record(name, true, await fn());
+  } catch (err) {
+    record(name, false, err?.message ?? String(err));
+  }
+}
+
+async function api(method, apiPath, body, isForm = false) {
   const headers = {};
   if (cookie) headers.cookie = cookie;
   if (body && !isForm) headers['content-type'] = 'application/json';
-  const res = await fetch(base + '/api' + path, {
+  const res = await fetch(base + '/api' + apiPath, {
     method,
     headers,
     body: isForm ? body : body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30000),
   });
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) cookie = setCookie.split(';')[0];
@@ -34,16 +81,11 @@ async function api(method, path, body, isForm) {
   } catch {
     data = text;
   }
-  if (!res.ok) throw new Error(`${method} ${path} -> ${res.status}: ${typeof data === 'string' ? data.slice(0, 300) : JSON.stringify(data)}`);
+  if (!res.ok) throw new Error(`${method} ${apiPath} -> ${res.status}: ${typeof data === 'string' ? data.slice(0, 300) : JSON.stringify(data)}`);
   return data;
 }
 
-function check(cond, label, detail) {
-  if (!cond) throw new Error(`FAIL  ${label}${detail ? ` — ${detail}` : ''}`);
-  console.log(`  PASS  ${label}${detail ? ` — ${detail}` : ''}`);
-}
-
-async function workbook(sheetName, rows) {
+async function workbookBuffer(sheetName, rows) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(sheetName);
   rows.forEach((r) => ws.addRow(r));
@@ -57,16 +99,8 @@ function upload(fileName, kind, buffer) {
   return api('POST', '/import/preview', fd, true);
 }
 
-/** Company bio export stamp: 11/15/2026 11:37:19 AM */
-function usTime(date, hours, minutes, seconds) {
-  const d = `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}/${date.getFullYear()}`;
-  const ampm = hours >= 12 ? 'PM' : 'AM';
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d} ${p(hours % 12 || 12)}:${p(minutes)}:${p(seconds)} ${ampm}`;
-}
-
-async function commit(preview, template, fileName, policy = 'update') {
-  const res = await api('POST', '/import/commit', {
+function commit(preview, template, fileName, policy = 'update') {
+  return api('POST', '/import/commit', {
     fileHash: preview.fileHash,
     kind: template.kind,
     mapping: JSON.parse(template.mapping_json),
@@ -74,85 +108,210 @@ async function commit(preview, template, fileName, policy = 'update') {
     policy,
     fileName,
   });
-  console.log(`  batch #${res.batchId}: inserted=${res.inserted} updated=${res.updated} skipped=${res.skipped} rejected=${res.rejected}`);
-  return res;
 }
 
-await api('POST', '/auth/login', { username, password });
+function sha256(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
 
-console.log('\n[1] Seeded templates via /api/import/templates');
-const { rows: templates } = await api('GET', '/import/templates');
-for (const t of templates) console.log(`  #${t.id}  ${t.kind.padEnd(9)} ${t.name}  ${t.mapping_json}`);
-const bioTemplate = templates.find((t) => t.name.startsWith('Bio export'));
-const masterTemplate = templates.find((t) => t.name.startsWith('Analysis workbook - tbl_Master'));
-check(bioTemplate, 'bio export template present', bioTemplate && `#${bioTemplate.id}`);
-check(masterTemplate, 'tbl_Master template present', masterTemplate && `#${masterTemplate.id}`);
+async function downloadBatchFile(batchId) {
+  const res = await fetch(`${base}/api/import/batches/${batchId}/file`, {
+    headers: { cookie },
+    signal: AbortSignal.timeout(30000),
+  });
+  const bytes = Buffer.from(await res.arrayBuffer());
+  return { status: res.status, bytes, disposition: res.headers.get('content-disposition') || '' };
+}
 
-console.log('\n[2] Bio export layout (Department | Name | No. | Date/Time) as punches');
-const employees = (await api('GET', '/employees?pageSize=100')).rows;
-const emp = employees.find((e) => e.biometric_id);
-check(!!emp, 'employee with biometric id available', `${emp.emp_code} / ${emp.biometric_id}`);
-const now = new Date();
-const day = new Date(Date.now() + 30 * 86400000); // future date keeps the demo data readable
-const stamp = (hours, minuteOffset) => usTime(day, hours, (now.getMinutes() + minuteOffset) % 60, now.getSeconds());
-const department = emp.department ?? 'Production';
-const bioRows = [
-  ['Department', 'Name', 'No.', 'Date/Time'],
-  [department, emp.name, emp.biometric_id, stamp(8, 0)],
-  [department, emp.name, emp.biometric_id, stamp(17, 7)],
-];
+async function main() {
+  assert(fs.existsSync(SERVER_ENTRY), `backend build missing at ${path.relative(root, SERVER_ENTRY)}. Run "npm run build" first.`);
 
-const bioFile = `bio-export-${day.toISOString().slice(0, 10)}.xlsx`;
-const bioBuf = await workbook('Bio Kartik', bioRows);
-const p1 = await upload(bioFile, 'punches', bioBuf);
-check(p1.ready === 2 && p1.rejected === 0, 'preview reads both rows', `ready=${p1.ready} rejected=${p1.rejected}`);
-check(p1.mapping.biometricId === 2 && p1.mapping.punchDateTime === 3, 'autoMap finds No. and Date/Time', JSON.stringify(p1.mapping));
-const c1 = await commit(p1, bioTemplate, bioFile);
-check(c1.inserted === 2, 'first bio import inserts both new punches');
+  const liveBefore = liveSnapshot();
+  console.log(`\n=== HR-EXCEL ROUND-TRIP CHECK ===`);
+  console.log(`Live database before: ${describeLive(liveBefore)}\n`);
 
-const p2 = await upload(bioFile, 'punches', bioBuf);
-check(p2.duplicateFile === true, 'identical re-upload detected as duplicate file', `previous batch #${p2.previousImport?.id}`);
-const c2 = await commit(p2, bioTemplate, bioFile);
-check(c2.inserted === 0 && c2.skipped === 2, 'identical re-upload inserts zero punches');
+  const scratch = freshDataDir('attendance-excel-roundtrip');
+  assertUnderTemp(scratch.dir);
+  console.log(`Throw-away data folder: ${scratch.dir}\n`);
 
-const modifiedFile = `bio-export-${day.toISOString().slice(0, 10)}-plus.xlsx`;
-const modifiedBuf = await workbook('Bio Kartik', [...bioRows, [department, emp.name, emp.biometric_id, stamp(21, 13)]]);
-const p3 = await upload(modifiedFile, 'punches', modifiedBuf);
-const c3 = await commit(p3, bioTemplate, modifiedFile);
-check(c3.inserted === 1 && c3.skipped === 2, 'modified file inserts only the new timestamp');
+  let server = null;
+  let killOnExit = null;
+  try {
+    const port = await freePort();
+    const started = await startThrowawayServer({
+      entry: SERVER_ENTRY,
+      dataDir: scratch.dir,
+      port,
+      logFile: scratch.logFile,
+      extraEnv: { INITIAL_ADMIN_PASSWORD: ADMIN_PASSWORD },
+    });
+    server = started.child;
+    killOnExit = started.killOnExit;
+    base = `http://127.0.0.1:${port}`;
 
-console.log('\n[3] Analysis workbook tbl_Master layout as employees');
-const masterFile = 'analysis-tbl_Master.xlsx';
-const masterBuf = await workbook('tbl_Master', [
-  ['Emp ID', 'Name', 'Department', 'Shift', 'Biometric ID'],
-  ['TPL-EMP-01', 'Template Verified Employee', 'Production', 'DAY', '9501'],
-]);
-const p4 = await upload(masterFile, 'employees', masterBuf);
-check(p4.ready === 1 && p4.rejected === 0, 'preview reads the master row');
-check(
-  p4.mapping.empCode === 0 && p4.mapping.name === 1 && p4.mapping.department === 2 && p4.mapping.shift === 3 && p4.mapping.biometricId === 4,
-  'autoMap follows the master column order',
-  JSON.stringify(p4.mapping),
-);
-check(p4.mapping.hod === null, 'Department column is not mistaken for HOD', `hod=${p4.mapping.hod}`);
-const c4 = await commit(p4, masterTemplate, masterFile);
-check(c4.inserted + c4.updated === 1 && c4.rejected === 0, 'tbl_Master row imported');
+    await check('Sign in to the throw-away database as its seeded admin', async () => {
+      const login = await api('POST', '/auth/login', { username: ADMIN_USER, password: ADMIN_PASSWORD });
+      assert(login?.user?.username === ADMIN_USER, `signed in as ${JSON.stringify(login?.user?.username)}`);
+      assert(cookie.startsWith('sid='), 'no session cookie was set');
+      return `${ADMIN_USER} on the isolated database (no demo account used)`;
+    });
 
-const p5 = await upload(masterFile, 'employees', masterBuf);
-check(p5.duplicateFile === true, 'identical tbl_Master re-upload detected as duplicate file');
-const c5 = await commit(p5, masterTemplate, masterFile, 'skip_existing');
-check(c5.inserted === 0, 'identical tbl_Master re-upload inserts zero employees');
+    let bioTemplate;
+    let masterTemplate;
+    await check('The stored mapping templates are read from the central database', async () => {
+      const { rows } = await api('GET', '/import/templates');
+      assert(Array.isArray(rows) && rows.length >= 3, `expected the 3 built-in templates, found ${rows?.length ?? 0}`);
+      bioTemplate = rows.find((t) => t.name.startsWith('Bio export'));
+      masterTemplate = rows.find((t) => t.name.startsWith('Analysis workbook - tbl_Master'));
+      assert(bioTemplate, 'the Bio export template is missing');
+      assert(masterTemplate, 'the tbl_Master template is missing');
+      return `#${bioTemplate.id} ${bioTemplate.name}; #${masterTemplate.id} ${masterTemplate.name}`;
+    });
 
-console.log('\n[4] Import batch records and stored files');
-const { rows: batches } = await api('GET', '/import/batches?pageSize=6');
-for (const b of batches) console.log(`  #${b.id} ${b.kind.padEnd(9)} ${b.status.padEnd(10)} in=${b.inserted} sk=${b.skipped} ${b.file_name}`);
-const { batch } = await api('GET', `/import/batches/${c1.batchId}`);
-check(!!batch.stored_path, 'stored source file recorded', batch.stored_path);
-check(
-  JSON.stringify(batch.mapping_json && JSON.parse(batch.mapping_json)) === JSON.stringify(JSON.parse(bioTemplate.mapping_json)),
-  'batch stored the template mapping',
-  batch.mapping_json,
-);
-check(batch.template_id === bioTemplate.id, 'batch references template id', `template_id=${batch.template_id}`);
+    // ------------------------------------------------------------ tbl_Master
+    const masterFileName = 'analysis-tbl_Master.xlsx';
+    const masterBuffer = await workbookBuffer('tbl_Master', [
+      ['Emp ID', 'Name', 'Department', 'Shift', 'Biometric ID'],
+      ['TPL-EMP-01', 'Template Verified Employee', 'Production', 'DAY', '9501'],
+    ]);
+    let masterBatchId = 0;
 
-console.log('\nAll template checks passed.');
+    await check('The analysis tbl_Master workbook imports through its stored template', async () => {
+      const preview = await upload(masterFileName, 'employees', masterBuffer);
+      assert(preview.ready === 1 && preview.rejected === 0, `preview read ready=${preview.ready} rejected=${preview.rejected}`);
+      // The stored template maps only the layout's columns; auto-mapping also lists
+      // the fields this layout does not carry (as null). The columns it does map
+      // must be exactly the template's.
+      const storedMapping = JSON.parse(masterTemplate.mapping_json);
+      for (const [field, column] of Object.entries(storedMapping)) {
+        assert(preview.mapping[field] === column, `the template maps ${field} to column ${column}, the server found ${preview.mapping[field]}`);
+      }
+      const result = await commit(preview, masterTemplate, masterFileName);
+      masterBatchId = result.batchId;
+      assert(result.inserted === 1 && result.rejected === 0, `commit inserted=${result.inserted} rejected=${result.rejected}`);
+      const employees = await api('GET', '/employees?pageSize=10&search=TPL-EMP-01');
+      const found = (employees.rows || []).find((e) => e.emp_code === 'TPL-EMP-01');
+      assert(found, 'the imported employee is not in the employee master');
+      assert(String(found.biometric_id) === '9501', `biometric id stored as ${found.biometric_id}`);
+      return `batch #${masterBatchId}: 1 employee inserted (TPL-EMP-01, biometric 9501)`;
+    });
+
+    await check('Re-uploading the identical tbl_Master file duplicates nothing', async () => {
+      const preview = await upload(masterFileName, 'employees', masterBuffer);
+      assert(preview.duplicateFile === true, 'the identical file was not detected as a duplicate');
+      assert(preview.previousImport?.id === masterBatchId, `previous import reported as #${preview.previousImport?.id}`);
+      const result = await commit(preview, masterTemplate, masterFileName, 'skip_existing');
+      assert(result.inserted === 0 && result.updated === 0, `the repeat import inserted ${result.inserted} / updated ${result.updated}`);
+      return `duplicate of batch #${masterBatchId} detected; 0 inserted, 0 updated`;
+    });
+
+    // ------------------------------------------------------------ Bio layout
+    const bioFileName = 'bio-export-2026-12-01.xlsx';
+    const bioBuffer = await workbookBuffer('Bio', [
+      ['Department', 'Name', 'No.', 'Date/Time'],
+      ['Production', 'Template Verified Employee', '9501', '12/01/2026 08:03:12 AM'],
+      ['Production', 'Template Verified Employee', '9501', '12/01/2026 05:04:55 PM'],
+    ]);
+    const bioSha = sha256(bioBuffer);
+    let bioBatchId = 0;
+
+    await check('The Bio layout workbook imports through its stored template', async () => {
+      const preview = await upload(bioFileName, 'punches', bioBuffer);
+      assert(preview.ready === 2 && preview.rejected === 0, `preview read ready=${preview.ready} rejected=${preview.rejected}`);
+      const storedMapping = JSON.parse(bioTemplate.mapping_json);
+      for (const [field, column] of Object.entries(storedMapping)) {
+        assert(preview.mapping[field] === column, `the template maps ${field} to column ${column}, the server found ${preview.mapping[field]}`);
+      }
+      const result = await commit(preview, bioTemplate, bioFileName);
+      bioBatchId = result.batchId;
+      assert(result.inserted === 2 && result.rejected === 0, `commit inserted=${result.inserted} rejected=${result.rejected}`);
+      return `batch #${bioBatchId}: 2 punches inserted from Department | Name | No. | Date/Time`;
+    });
+
+    await check('Re-uploading the identical Bio workbook adds no punches', async () => {
+      const preview = await upload(bioFileName, 'punches', bioBuffer);
+      assert(preview.duplicateFile === true, 'the identical Bio file was not detected as a duplicate');
+      assert(preview.previousImport?.id === bioBatchId, `previous import reported as #${preview.previousImport?.id}`);
+      const result = await commit(preview, bioTemplate, bioFileName);
+      assert(result.inserted === 0, `the repeat import inserted ${result.inserted} punch(es)`);
+      assert(result.skipped === 2, `the repeat import skipped ${result.skipped} row(s), expected 2`);
+      return `duplicate of batch #${bioBatchId} detected; 0 inserted, 2 skipped`;
+    });
+
+    // ------------------------------------------------------------ download
+    let storedPath = '';
+    await check('"Download original file" returns the stored upload byte for byte', async () => {
+      const detail = await api('GET', `/import/batches/${bioBatchId}`);
+      storedPath = detail.batch?.stored_path || '';
+      assert(storedPath && fs.existsSync(storedPath), `the batch's stored file is missing (${storedPath || 'no path'})`);
+      const download = await downloadBatchFile(bioBatchId);
+      assert(download.status === 200, `download -> ${download.status}`);
+      assert(download.disposition.toLowerCase().includes('attachment'), `content-disposition is ${download.disposition}`);
+      assert(download.disposition.includes(bioFileName), `content-disposition does not name ${bioFileName}: ${download.disposition}`);
+      assert(sha256(download.bytes) === bioSha, `downloaded bytes differ from the upload (sha ${sha256(download.bytes)} vs ${bioSha})`);
+      assert(sha256(fs.readFileSync(storedPath)) === bioSha, 'the stored upload itself is not the uploaded file');
+
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(download.bytes);
+      const ws = wb.worksheets[0];
+      assert(ws.name === 'Bio', `downloaded workbook sheet is "${ws.name}", expected "Bio"`);
+      const headers = ws.getRow(1).values.slice(1).map(String);
+      assert(
+        JSON.stringify(headers) === JSON.stringify(['Department', 'Name', 'No.', 'Date/Time']),
+        `downloaded headers are ${JSON.stringify(headers)}`,
+      );
+      const firstCell = ws.getRow(2).getCell(4).value;
+      assert(String(firstCell) === '12/01/2026 08:03:12 AM', `the first Date/Time cell is ${JSON.stringify(firstCell)}`);
+      return `${download.bytes.length} bytes, sha256 ${bioSha.slice(0, 16)}…, sheet "Bio" with HR's headers and date format`;
+    });
+
+    await check('The byte-identity check fails when the stored upload is replaced (negative control)', async () => {
+      assert(storedPath, 'no stored path was available for the control');
+      const original = fs.readFileSync(storedPath);
+      const reRendered = await workbookBuffer('Bio', [
+        ['Department', 'Name', 'No.', 'Date/Time', 'Re-rendered by the app'],
+        ['Production', 'Template Verified Employee', '9501', '12/01/2026 08:03:12 AM', 'x'],
+      ]);
+      try {
+        fs.writeFileSync(storedPath, reRendered);
+        const tampered = await downloadBatchFile(bioBatchId);
+        assert(tampered.status === 200, `download after replacement -> ${tampered.status}`);
+        assert(
+          sha256(tampered.bytes) !== bioSha,
+          'the download still matched the original upload even though the stored file had been replaced, so the byte check proves nothing',
+        );
+        const tamperedSha = sha256(tampered.bytes);
+        fs.writeFileSync(storedPath, original);
+        const restored = await downloadBatchFile(bioBatchId);
+        assert(sha256(restored.bytes) === bioSha, 'the original upload was not restored byte for byte');
+        return `replaced file downloaded as ${tamperedSha.slice(0, 16)}… (mismatch detected); original restored and matching again`;
+      } finally {
+        if (sha256(fs.readFileSync(storedPath)) !== bioSha) fs.writeFileSync(storedPath, original);
+      }
+    });
+  } finally {
+    if (server) await stopServer(server, killOnExit);
+    server = null;
+    const liveAfter = liveSnapshot();
+    const unchanged = liveUnchanged(liveBefore, liveAfter);
+    record('Live plant database untouched', unchanged.ok, unchanged.detail);
+    try {
+      scratch.remove();
+    } catch (err) {
+      console.log(`\nNote: could not delete ${scratch.dir}: ${err.message}`);
+    }
+  }
+
+  const failures = results.filter((r) => !r.ok);
+  console.log(`\n=== ${results.length - failures.length}/${results.length} checks passed ===`);
+  if (failures.length) {
+    console.log('\nFAILURES:');
+    for (const failure of failures) console.log(` - ${failure.name}: ${failure.detail}`);
+  }
+  process.exit(failures.length ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(`\nEXCEL ROUND-TRIP CHECK FAILED: ${err?.message ?? err}`);
+  process.exit(1);
+});

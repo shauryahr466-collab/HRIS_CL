@@ -79,7 +79,9 @@ while the server is running and to run again later.
 
 `npm test` uses a throw-away `DATA_DIR`/`DB_FILE` under the temp folder, and `npm run verify:preview` snapshots
 the database read-only into a temporary copy and checks a throwaway server on it. `npm run verify:paths` proves
-the resolution above from an unrelated working directory with a temporary folder. None of them writes to
+the resolution above from an unrelated working directory with a temporary folder. `npm run verify:dup-sync` and
+`npm run verify:excel` build a fresh throw-away database (no demo or plant login needed) and only read the live
+file to compare its counts and integrity check before and after. None of them writes to
 `D:\AttendanceAppData\Database\attendance.db`, even with `attendance.config.json` present.
 
 ## 4. Start

@@ -45,7 +45,7 @@ export async function waitForHealth(port, child, logTail, timeoutMs = 30_000) {
   throw new Error(`the throwaway server did not answer on port ${port}\n${logTail()}`);
 }
 
-export async function startThrowawayServer({ entry, dataDir, port, logFile, cwd = dataDir }) {
+export async function startThrowawayServer({ entry, dataDir, port, logFile, cwd = dataDir, extraEnv = {} }) {
   const logFd = fs.openSync(logFile, 'a');
   const logTail = logTailer(logFile);
   const child = spawn(process.execPath, [entry], {
@@ -57,6 +57,7 @@ export async function startThrowawayServer({ entry, dataDir, port, logFile, cwd 
       DATA_DIR: dataDir,
       DB_FILE: '',
       DISABLE_SCHEDULER: '1',
+      ...extraEnv,
     },
     stdio: ['ignore', logFd, logFd],
   });

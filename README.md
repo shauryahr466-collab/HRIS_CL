@@ -142,21 +142,54 @@ folder, and asserts that:
 
 It uses an ASCII temporary folder, so it does not need a real `D:` drive.
 
-To prove that duplicate-prevention check can actually fail, run:
+## Prove duplicate prevention and HR's Excel round trip, one command each
 
 ```
-npm run verify:duplicate-proof
+npm run verify:dup-sync   # duplicate-proof biometric sync + negative control
+npm run verify:excel      # HR-format Excel import, duplicate re-upload + byte-identical download
 ```
 
-`scripts/verify-duplicate-proof.mjs` snapshots the live database into a temporary folder with a read-only
-`VACUUM INTO`, rebuilds `raw_punches` in that copy without the `UNIQUE` constraint on `fingerprint`, starts a
-throwaway server on the copy under its own port and `DATA_DIR`, and runs the same `verify-preview` check against
-it. It succeeds only when that run fails on the duplicate-prevention check for the expected reason and every
-other check still passes, then re-reads the live database to report its row counts and unique index unchanged
-and deletes the copy. The live database is never opened for writing, so it is safe to run while the plant is
-using the system. It needs the built backend (`npm run build`).
+Both checks build their own throw-away `DATA_DIR` and database under the OS temp folder and start the built
+server on it, so the plant's live database is never written to: each one reads it read-only to record its
+punch / attendance / import-batch counts and `integrity_check` before and after, and fails if anything changed.
+Neither needs a login from the plant — `verify:dup-sync` uses no account at all (the device PUSH endpoint is
+not session-authenticated) and `verify:excel` signs in as the `admin` account that the fresh throw-away
+database seeds for itself. No demo account is used, so they keep working after `npm run demo:off`.
 
-Options (environment variables):
+**`npm run verify:dup-sync`** (`scripts/verify-duplicate-sync.mjs`) sends real ZKTeco ADMS/PUSH payloads to
+`POST /iclock/cdata?table=ATTLOG` and proves, against the isolated database:
+
+- a device payload stores its punches once (3 rows, `source = push`);
+- replaying the identical payload adds zero rows — the push log records `0 inserted / 3 skipped`;
+- a payload mixing known and new punches inserts only the two genuinely new ones;
+- every earlier punch is still present, column for column, so a sync never updates or deletes raw data;
+- **negative control:** the same replay is then run after rebuilding `raw_punches` without the `UNIQUE`
+  constraint on `fingerprint`, and it inserts 3 duplicate rows (5 → 8), so the passing result cannot come from
+  an accidentally empty insert.
+
+**`npm run verify:excel`** (`scripts/verify-excel-templates.mjs`) uploads real workbooks through the mapping
+templates stored in the database and proves:
+
+- the analysis `tbl_Master` layout (`Emp ID | Name | Department | Shift | Biometric ID`) imports through its
+  stored template and creates the employee;
+- re-uploading the identical file is detected as a duplicate file and inserts nothing;
+- the Bio layout (`Department | Name | No. | Date/Time`) imports its punches through its stored template;
+- re-uploading that identical Bio file is detected as a duplicate and inserts 0 punches, 2 skipped — the same
+  unique fingerprint that `verify:dup-sync` removes is the guarantee here;
+- **“Download original file”** returns the stored upload byte for byte (SHA-256 of the download equals the
+  uploaded file), with HR's sheet name, headers and `12/01/2026 08:03:12 AM` date format intact;
+- **negative control:** after replacing the stored upload with a re-rendered workbook, the same download no
+  longer matches (and the original is restored afterwards), so the byte-identity check proves something.
+
+Both commands need the built backend (`npm run build`), print `PASS`/`FAIL` per check, and exit non-zero on
+failure. They are the checks to re-run after any change to sync, import or punching code.
+
+**Before live ZKTeco integration can be validated**, the exact model and firmware of each terminal — and its
+ADMS/PUSH version if it pushes — must still be read from the device itself and entered on **ZKTeco Devices**;
+see [docs/ZKTECO_INTEGRATION.md](docs/ZKTECO_INTEGRATION.md). The checks above prove the application side
+(protocol parsing, deduplication, Excel round trip), not a physical terminal.
+
+Options for `verify:preview` (environment variables):
 
 | Variable | Default | Purpose |
 |---|---|---|

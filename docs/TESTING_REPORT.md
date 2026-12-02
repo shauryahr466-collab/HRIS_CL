@@ -103,3 +103,27 @@ Every route rendered with populated content, no error boundary and no page-level
 - Restore requires all clients to refresh.
 - The simulator must never be enabled in production; it is labelled TEST MODE and ships disabled in the
   seeded demo only.
+
+## Isolated proofs of duplicate prevention and HR-Excel round trip (2 December 2026)
+
+Two commands re-prove the plant's go-live guarantees on the current code, at any time, without the demo
+accounts and without writing to the plant's database.
+
+| Command | Script | Proves |
+|---|---|---|
+| `npm run verify:dup-sync` | `scripts/verify-duplicate-sync.mjs` | Real ADMS/PUSH payloads (`POST /iclock/cdata?table=ATTLOG`): first send stores 3 punches; identical replay adds 0 (push log 0 inserted / 3 skipped); a mixed payload adds only the 2 new punches; all earlier rows stay byte-identical. Negative control: after rebuilding `raw_punches` without `UNIQUE(fingerprint)`, the same replay inserts 3 duplicates (5 → 8). |
+| `npm run verify:excel` | `scripts/verify-excel-templates.mjs` | `tbl_Master` and `Bio` (Department \| Name \| No. \| Date/Time) workbooks import through the mapping templates stored in SQLite; identical re-uploads are detected as duplicate files and insert nothing; “Download original file” returns the stored upload with an identical SHA-256 and HR's sheet/headers/date format. Negative control: replacing the stored upload makes the download mismatch (then the original is restored). |
+
+Both scripts start the built server against a fresh `DATA_DIR`/database under the OS temp folder
+(`scripts/verify-isolated.mjs` provides the snapshot helpers and the table rebuild). `verify:dup-sync` uses no
+login; `verify:excel` signs in as the throw-away database's own freshly seeded `admin` (password supplied by the
+script's `INITIAL_ADMIN_PASSWORD`), so neither depends on the deactivated `hr`/`supervisor`/… demo accounts.
+Each run reads the live database read-only and prints its punch / attendance / import-batch counts and
+`integrity_check` before and after; the check fails if they differ.
+
+Observed on this code: `verify:dup-sync` 6/6 passed, `verify:excel` 9/9 passed, live database
+7,643 punches / 4,948 attendance rows / 36 import batches with `integrity_check ok` before and after both runs.
+
+Live ZKTeco integration is still unverified: the exact model and firmware of every terminal (and its ADMS/PUSH
+version when it pushes) must be read from the device and entered on **ZKTeco Devices** before a physical
+terminal can be validated.
