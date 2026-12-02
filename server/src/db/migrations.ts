@@ -528,4 +528,183 @@ CREATE TABLE adms_heartbeats (
 );
 `,
   },
+  {
+    id: 5,
+    name: 'leave_entitlements_and_balances',
+    sql: `
+-- Annual entitlement per leave type. 0 means the type is not balance-tracked
+-- (for example leave without pay). Values are defaults and stay editable.
+ALTER TABLE leave_types ADD COLUMN entitlement_days REAL NOT NULL DEFAULT 0;
+
+UPDATE leave_types SET entitlement_days = 12 WHERE code IN ('CL', 'SL');
+UPDATE leave_types SET entitlement_days = 30 WHERE code = 'AL';
+UPDATE leave_types SET entitlement_days = 98 WHERE code = 'ML';
+
+-- Per-employee, per-BS-year ledger. Taken and pending days are derived from
+-- leaves, so only the entitlement, carry forward and manual adjustment live here.
+CREATE TABLE leave_balances (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL REFERENCES employees(id),
+  leave_type_id INTEGER NOT NULL REFERENCES leave_types(id),
+  bs_year INTEGER NOT NULL,
+  entitlement_days REAL NOT NULL DEFAULT 0,
+  carry_forward_days REAL NOT NULL DEFAULT 0,
+  adjustment_days REAL NOT NULL DEFAULT 0,
+  remarks TEXT,
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (employee_id, leave_type_id, bs_year)
+);
+CREATE INDEX ix_leave_balances_year ON leave_balances(bs_year, leave_type_id);
+`,
+  },
+  {
+    id: 6,
+    name: 'employee_master_references',
+    sql: `
+-- Designations, grades, employment categories and employee statuses become
+-- list-driven masters. The legacy text columns on employees are kept as the
+-- display/search value and are backfilled from these rows, so every existing
+-- screen, report and export shows exactly what it showed before.
+CREATE TABLE designations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE grades (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE employee_categories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE employee_statuses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  -- The code is the value stored in employees.status and compared by the
+  -- attendance and payroll logic; the name is only the label shown in the UI.
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 100,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The two hard-coded lists that lived in the employee route/UI.
+INSERT OR IGNORE INTO employee_categories (code, name, sort_order) VALUES
+  ('PERMANENT', 'Permanent', 1),
+  ('CONTRACT', 'Contract', 2),
+  ('TRAINEE', 'Trainee', 3),
+  ('APPRENTICE', 'Apprentice', 4),
+  ('PART-TIME', 'Part Time', 5),
+  ('CONSULTANT', 'Consultant', 6);
+
+INSERT OR IGNORE INTO employee_statuses (code, name, sort_order) VALUES
+  ('active', 'Active', 1),
+  ('inactive', 'Inactive', 2),
+  ('separated', 'Separated', 3);
+
+-- Every distinct value already stored on an employee becomes a master row.
+INSERT OR IGNORE INTO designations (code, name)
+SELECT UPPER(REPLACE(TRIM(designation), ' ', '-')), TRIM(designation)
+  FROM employees
+ WHERE TRIM(COALESCE(designation, '')) <> ''
+ GROUP BY TRIM(designation) COLLATE NOCASE;
+
+INSERT OR IGNORE INTO grades (code, name)
+SELECT UPPER(REPLACE(TRIM(grade), ' ', '-')), TRIM(grade)
+  FROM employees
+ WHERE TRIM(COALESCE(grade, '')) <> ''
+ GROUP BY TRIM(grade) COLLATE NOCASE;
+
+INSERT OR IGNORE INTO employee_categories (code, name)
+SELECT UPPER(REPLACE(TRIM(category), ' ', '-')), TRIM(category)
+  FROM employees
+ WHERE TRIM(COALESCE(category, '')) <> ''
+ GROUP BY TRIM(category) COLLATE NOCASE;
+
+INSERT OR IGNORE INTO employee_statuses (code, name)
+SELECT LOWER(TRIM(status)), TRIM(status)
+  FROM employees
+ WHERE TRIM(COALESCE(status, '')) <> ''
+ GROUP BY LOWER(TRIM(status));
+
+ALTER TABLE employees ADD COLUMN designation_id INTEGER REFERENCES designations(id);
+ALTER TABLE employees ADD COLUMN grade_id INTEGER REFERENCES grades(id);
+ALTER TABLE employees ADD COLUMN category_id INTEGER REFERENCES employee_categories(id);
+ALTER TABLE employees ADD COLUMN status_id INTEGER REFERENCES employee_statuses(id);
+
+UPDATE employees
+   SET designation_id = (SELECT d.id FROM designations d WHERE d.name = employees.designation COLLATE NOCASE)
+ WHERE designation_id IS NULL AND TRIM(COALESCE(designation, '')) <> '';
+
+UPDATE employees
+   SET grade_id = (SELECT g.id FROM grades g WHERE g.name = employees.grade COLLATE NOCASE)
+ WHERE grade_id IS NULL AND TRIM(COALESCE(grade, '')) <> '';
+
+UPDATE employees
+   SET category_id = (SELECT c.id FROM employee_categories c WHERE c.name = employees.category COLLATE NOCASE)
+ WHERE category_id IS NULL AND TRIM(COALESCE(category, '')) <> '';
+
+UPDATE employees
+   SET status_id = (SELECT s.id FROM employee_statuses s
+                     WHERE s.code = employees.status COLLATE NOCASE OR s.name = employees.status COLLATE NOCASE)
+ WHERE status_id IS NULL AND TRIM(COALESCE(status, '')) <> '';
+
+CREATE INDEX ix_employees_designation ON employees(designation_id);
+CREATE INDEX ix_employees_grade ON employees(grade_id);
+CREATE INDEX ix_employees_category ON employees(category_id);
+`,
+  },
+  {
+    id: 7,
+    name: 'device_integration_details',
+    sql: `
+-- On-site details that decide which ZKTeco SDK/protocol to use. They are
+-- filled in per terminal from the device menu (or captured automatically from
+-- an ADMS heartbeat) before a placeholder is enabled.
+ALTER TABLE devices ADD COLUMN firmware_version TEXT;
+ALTER TABLE devices ADD COLUMN push_version TEXT;
+ALTER TABLE devices ADD COLUMN protocol_confirmed INTEGER NOT NULL DEFAULT 0;
+-- Superseded by audit_logs; migration 8 drops them again.
+ALTER TABLE devices ADD COLUMN confirmed_at TEXT;
+ALTER TABLE devices ADD COLUMN confirmed_by TEXT;
+`,
+  },
+  {
+    id: 8,
+    name: 'enforce_site_details_before_enabling',
+    sql: `
+-- Who confirmed a terminal on site is already recorded in audit_logs, so the
+-- device row keeps only the flag instead of a second copy of time and user.
+ALTER TABLE devices DROP COLUMN confirmed_at;
+ALTER TABLE devices DROP COLUMN confirmed_by;
+
+-- A real terminal may only be enabled once its exact model, firmware and
+-- on-site protocol confirmation are filled in. Turn off any terminal that was
+-- enabled before this rule existed so the state matches the rule.
+UPDATE devices
+   SET is_enabled = 0, updated_at = datetime('now')
+ WHERE protocol <> 'simulator' AND is_enabled = 1
+   AND (TRIM(COALESCE(model, '')) = ''
+        OR TRIM(COALESCE(firmware_version, '')) = ''
+        OR protocol_confirmed = 0
+        OR (protocol = 'push' AND TRIM(COALESCE(push_version, '')) = ''));
+`,
+  },
 ];

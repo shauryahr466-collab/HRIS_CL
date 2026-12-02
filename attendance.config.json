@@ -1,0 +1,5 @@
+{
+  "_readme": "Storage locations for this server PC. dataDir holds backups, uploads and logs; dbFile is the one central SQLite database. Absolute paths are required on Windows. The DATA_DIR / DB_FILE environment variables override this file.",
+  "dataDir": "D:\\AttendanceAppData",
+  "dbFile": "D:\\AttendanceAppData\\Database\\attendance.db"
+}

@@ -132,6 +132,7 @@ export default function Settings() {
               <dt>Platform</dt><dd>{info.data.platform}</dd>
               <dt>Data directory</dt><dd className="mono small">{info.data.dataDirectory}</dd>
               <dt>Database file</dt><dd className="mono small">{info.data.databaseFile}</dd>
+              <dt>Path set by</dt><dd className="mono small">{info.data.dataDirectorySource}</dd>
               <dt>Database integrity</dt><dd>{info.data.health.integrity}</dd>
               <dt>Real-time clients</dt><dd>{info.data.realtime.connectedClients}</dd>
             </dl>

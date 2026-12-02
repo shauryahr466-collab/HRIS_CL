@@ -131,6 +131,13 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction) {
   next();
 }
 
+/** Super Admin only. Used for master data that no other role may change. */
+export function requireSuperAdmin(req: Request, _res: Response, next: NextFunction) {
+  if (!req.user) return next(new HttpError(401, 'Authentication required'));
+  if (!req.user.isSuperAdmin) return next(forbidden('Master data can only be managed by a Super Admin'));
+  next();
+}
+
 export function requirePermission(moduleKey: string, action: string) {
   return (req: Request, _res: Response, next: NextFunction) => {
     if (!req.user) return next(new HttpError(401, 'Authentication required'));

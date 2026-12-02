@@ -17,7 +17,7 @@ export default function Audit() {
   const path = useMemo(() => `/audit${qs({ from, to, module, search, page, pageSize: 50 })}`, [from, to, module, search, page]);
   const { data, loading } = useFetch<any>(path);
 
-  const modules = ['devices', 'employees', 'reconciliation', 'import_export', 'users', 'roles', 'shifts', 'roster', 'leaves', 'force_attendance', 'muster', 'backup', 'settings', 'processing', 'biometric'];
+      const modules = ['devices', 'employees', 'reconciliation', 'import_export', 'users', 'roles', 'masters', 'shifts', 'roster', 'leaves', 'force_attendance', 'muster', 'backup', 'settings', 'processing', 'biometric'];
 
   return (
     <div className="stack">

@@ -1,9 +1,12 @@
+// Load the git-ignored .env (DATA_DIR, PORT, ...) before any module reads
+// process.env.
+import './env';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { PORT, HOST, CLIENT_DIST, ENABLE_SCHEDULER, DATA_DIR } from './config';
+import { PORT, HOST, CLIENT_DIST, ENABLE_SCHEDULER, DATA_DIR, DB_FILE, DB_FILE_SOURCE } from './config';
 import { closeDb, inMaintenance, runMigrations } from './db';
 import { seedBase, settingsMap } from './db/seed';
 import { attachUser } from './auth';
@@ -25,12 +28,14 @@ import importRoutes from './routes/imports';
 import reportRoutes from './routes/reports';
 import overtimeRoutes from './routes/overtime';
 import systemRoutes from './routes/system';
+import masterRoutes from './routes/masters';
 import pushRoutes from './routes/push';
 
 const migrations = runMigrations();
 seedBase((msg) => console.log(`[seed] ${msg}`));
 console.log(`[db] schema version ${migrations.current} (${MIGRATIONS.length} migrations), applied now: ${migrations.applied}`);
 console.log(`[db] data directory: ${DATA_DIR}`);
+console.log(`[db] database file: ${DB_FILE} (from ${DB_FILE_SOURCE})`);
 
 const app = express();
 app.disable('x-powered-by');
@@ -74,6 +79,7 @@ app.use('/api', importRoutes);
 app.use('/api', reportRoutes);
 app.use('/api', overtimeRoutes);
 app.use('/api', systemRoutes);
+app.use('/api', masterRoutes);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found' }));
 

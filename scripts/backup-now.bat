@@ -1,10 +1,12 @@
 @echo off
 setlocal
 cd /d "%~dp0.."
-if "%DATA_DIR%"=="" set DATA_DIR=%PROGRAMDATA%\AttendanceSystem
+
+set "DATA_FOLDER="
+for /f "delims=" %%d in ('node scripts\data-dir.mjs') do set "DATA_FOLDER=%%d"
 
 echo Creating a verified database backup...
-echo Data folder: %DATA_DIR%
+echo Data folder: %DATA_FOLDER%
 echo.
 node dist-server\db\backup-cli.js
 set CODE=%ERRORLEVEL%

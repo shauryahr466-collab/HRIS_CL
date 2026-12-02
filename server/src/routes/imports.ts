@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { all, get, run } from '../db';
+import fs from 'node:fs';
+import { all, get } from '../db';
 import { requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, notFound, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
 import { IMPORT_KINDS, autoMap, commitImport, parseWorkbook, previewImport, storeUploadedFile } from '../services/importEngine';
+import { deleteImportTemplate, listImportTemplates, saveImportTemplate } from '../services/importTemplates';
 import { sendPdf, sendWorkbook, type ExportColumn } from '../services/export';
 import { adToBs, formatBsDate, formatNepalDateTime, hoursLabel, isDateString, periodLabel, todayISO, todayNepalISO } from '../lib/dates';
 import { settingsMap } from '../db/seed';
@@ -102,32 +104,49 @@ router.get('/import/batches/:id', requirePermission('import_export', 'view'), ah
   res.json({ batch: { ...row, error_json: undefined }, errors });
 }));
 
-router.get('/import/templates', requirePermission('import_export', 'view'), ah((_req, res) => {
-  res.json({ rows: all('SELECT * FROM import_templates ORDER BY name') });
+/**
+ * Download the original workbook of an import batch, byte for byte.
+ *
+ * HR files are stored unchanged on upload, so this returns HR's own layout with
+ * its headers, column order, date formats, sheet names and any columns the app
+ * did not map. Exporting and re-importing the same file therefore keeps every
+ * row and adds nothing new.
+ */
+router.get('/import/batches/:id/file', requirePermission('import_export', 'view'), ah((req, res) => {
+  const batch = get<any>('SELECT file_name, stored_path FROM import_batches WHERE id = ?', Number(req.params.id));
+  if (!batch) throw notFound('Import batch not found');
+  if (!batch.stored_path || !fs.existsSync(batch.stored_path)) throw notFound('The original file for this import is no longer stored');
+  res.setHeader('Cache-Control', 'no-store');
+  res.download(batch.stored_path, batch.file_name);
 }));
 
-router.post('/import/templates', requirePermission('import_export', 'configure'), ah((req, res) => {
+// Saved mapping templates live in the central SQLite database like every other
+// record (services/importTemplates.ts), so imports work with no external service.
+router.get('/import/templates', requirePermission('import_export', 'view'), ah(async (_req, res) => {
+  res.json({ rows: await listImportTemplates() });
+}));
+
+router.post('/import/templates', requirePermission('import_export', 'configure'), ah(async (req, res) => {
   const name = str(req.body?.name, 120);
   const kind = str(req.body?.kind, 30);
   const mapping = req.body?.mapping;
   if (!name || !kind || !mapping) throw badRequest('Template name, type and mapping are required');
   if (!IMPORT_KINDS[kind]) throw badRequest('Unknown import type');
-  const existing = get<{ id: number }>('SELECT id FROM import_templates WHERE name = ? COLLATE NOCASE', name);
-  if (existing) {
-    run('UPDATE import_templates SET kind = ?, mapping_json = ?, updated_at = datetime(\'now\') WHERE id = ?', kind, JSON.stringify(mapping), existing.id);
-    audit(req, { module: 'import_export', action: 'update_template', recordType: 'import_template', recordId: existing.id, after: { name, kind } });
-    return res.json({ id: existing.id });
-  }
-  const result = run('INSERT INTO import_templates (name, kind, mapping_json, created_by) VALUES (?, ?, ?, ?)', name, kind, JSON.stringify(mapping), req.user!.id);
-  audit(req, { module: 'import_export', action: 'create_template', recordType: 'import_template', recordId: result.lastInsertRowid, after: { name, kind } });
-  res.status(201).json({ id: result.lastInsertRowid });
+  const saved = await saveImportTemplate({ name, kind, mapping, userId: req.user!.id });
+  audit(req, {
+    module: 'import_export',
+    action: saved.created ? 'create_template' : 'update_template',
+    recordType: 'import_template',
+    recordId: saved.id,
+    after: { name, kind },
+  });
+  res.status(saved.created ? 201 : 200).json({ id: saved.id });
 }));
 
-router.delete('/import/templates/:id', requirePermission('import_export', 'configure'), ah((req, res) => {
+router.delete('/import/templates/:id', requirePermission('import_export', 'configure'), ah(async (req, res) => {
   const id = Number(req.params.id);
-  const row = get<any>('SELECT * FROM import_templates WHERE id = ?', id);
+  const row = Number.isInteger(id) ? await deleteImportTemplate(id) : null;
   if (!row) throw notFound('Template not found');
-  run('DELETE FROM import_templates WHERE id = ?', id);
   audit(req, { module: 'import_export', action: 'delete_template', recordType: 'import_template', recordId: id, before: row });
   res.json({ ok: true });
 }));

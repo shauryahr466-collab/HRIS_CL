@@ -6,11 +6,9 @@ import { audit } from '../lib/audit';
 import { employeeScope } from '../lib/scope';
 import { isDateString } from '../lib/dates';
 import { remapPunches } from '../services/punches';
+import { resolveEmployeeRefs } from '../services/masters';
 
 const router = Router();
-
-const CATEGORIES = ['Permanent', 'Contract', 'Trainee', 'Apprentice', 'Part Time', 'Consultant'];
-const STATUSES = ['active', 'inactive', 'separated'];
 
 function validateEmployee(body: any, id?: number) {
   const empCode = str(body?.empCode, 40);
@@ -40,8 +38,11 @@ function validateEmployee(body: any, id?: number) {
   if (doj && !isDateString(doj)) throw badRequest('Invalid date of joining');
   const dol = optStr(body?.dol, 10);
   if (dol && !isDateString(dol)) throw badRequest('Invalid date of leaving');
-  const category = CATEGORIES.includes(body?.category) ? body.category : 'Permanent';
-  const status = STATUSES.includes(body?.status) ? body.status : 'active';
+  // Designation, grade, category and status are list-driven masters now. The
+  // resolved text keeps the legacy display/search columns accurate.
+  // A new label entered through the API (or an older client) becomes a master
+  // row, so every employee value is always backed by a real reference.
+  const refs = resolveEmployeeRefs(body, { createMissing: true });
   return {
     empCode,
     name,
@@ -53,11 +54,15 @@ function validateEmployee(body: any, id?: number) {
     hodId,
     doj,
     dol,
-    category,
-    status,
+    category: refs.category,
+    status: refs.status,
+    categoryId: refs.categoryId,
+    statusId: refs.statusId,
+    designationId: refs.designationId,
+    gradeId: refs.gradeId,
     section: optStr(body?.section, 80),
-    designation: optStr(body?.designation, 100),
-    grade: optStr(body?.grade, 40),
+    designation: refs.designation,
+    grade: refs.grade,
     phone: optStr(body?.phone, 40),
     email: optStr(body?.email, 120),
     address: optStr(body?.address, 400),
@@ -77,8 +82,10 @@ router.get('/employees/options', requirePermission('employees', 'view'), ah((_re
     branches: all('SELECT id, code, name, location FROM branches WHERE is_active = 1 ORDER BY name'),
     shifts: all('SELECT id, code, name, start_time, end_time FROM shifts WHERE is_active = 1 ORDER BY name'),
     supervisors: all(`SELECT id, emp_code, name, designation FROM employees WHERE status = 'active' ORDER BY name`),
-    categories: CATEGORIES,
-    statuses: STATUSES,
+    designations: all('SELECT id, code, name, is_active FROM designations ORDER BY sort_order, name COLLATE NOCASE'),
+    grades: all('SELECT id, code, name, is_active FROM grades ORDER BY sort_order, name COLLATE NOCASE'),
+    categories: all('SELECT id, code, name, is_active FROM employee_categories ORDER BY sort_order, name COLLATE NOCASE'),
+    statuses: all('SELECT id, code, name, is_active FROM employee_statuses ORDER BY sort_order, name COLLATE NOCASE'),
     attendanceCodes: all('SELECT * FROM attendance_codes WHERE is_active = 1 ORDER BY sort_order'),
     leaveTypes: all('SELECT * FROM leave_types WHERE is_active = 1 ORDER BY name'),
     holidays: all('SELECT * FROM holidays ORDER BY date'),
@@ -166,10 +173,11 @@ router.get('/employees/:id', requirePermission('employees', 'view'), ah((req, re
 router.post('/employees', requirePermission('employees', 'create'), ah((req, res) => {
   const v = validateEmployee(req.body);
   const result = run(
-    `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, section, designation, grade, category, status, doj, dol, supervisor_id, hod_id, shift_id, phone, email, address, remarks, ot_eligible, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, section, designation, grade, category, status, doj, dol, supervisor_id, hod_id, shift_id, phone, email, address, remarks, ot_eligible, created_by, designation_id, grade_id, category_id, status_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     v.empCode, v.biometricId, v.name, v.branchId, v.departmentId, v.section, v.designation, v.grade, v.category, v.status,
     v.doj, v.dol, v.supervisorId, v.hodId, v.shiftId, v.phone, v.email, v.address, v.remarks, v.otEligible, req.user!.id,
+    v.designationId, v.gradeId, v.categoryId, v.statusId,
   );
   if (v.biometricId) remapPunches(v.biometricId);
   audit(req, { module: 'employees', action: 'create', recordType: 'employee', recordId: result.lastInsertRowid, after: v });
@@ -180,14 +188,26 @@ router.put('/employees/:id', requirePermission('employees', 'edit'), ah((req, re
   const id = Number(req.params.id);
   const before = get<any>('SELECT * FROM employees WHERE id = ?', id);
   if (!before) throw notFound('Employee not found');
-  const v = validateEmployee({ ...before, ...req.body, empCode: req.body?.empCode ?? before.emp_code, name: req.body?.name ?? before.name }, id);
+  const merged: any = { ...before, ...req.body, empCode: req.body?.empCode ?? before.emp_code, name: req.body?.name ?? before.name };
+  // The stored reference ids must not win over text the caller is changing.
+  for (const [camel, snake] of [
+    ['designationId', 'designation_id'],
+    ['gradeId', 'grade_id'],
+    ['categoryId', 'category_id'],
+    ['statusId', 'status_id'],
+  ]) {
+    if (req.body?.[camel] === undefined && req.body?.[snake] === undefined) delete merged[snake];
+  }
+  const v = validateEmployee(merged, id);
   const empMoves = before.department_id !== v.departmentId || before.branch_id !== v.branchId;
   run(
     `UPDATE employees SET emp_code=?, biometric_id=?, name=?, branch_id=?, department_id=?, section=?, designation=?, grade=?,
-       category=?, status=?, doj=?, dol=?, supervisor_id=?, hod_id=?, shift_id=?, phone=?, email=?, address=?, remarks=?, ot_eligible=?, updated_at=datetime('now')
+       category=?, status=?, doj=?, dol=?, supervisor_id=?, hod_id=?, shift_id=?, phone=?, email=?, address=?, remarks=?, ot_eligible=?,
+       designation_id=?, grade_id=?, category_id=?, status_id=?, updated_at=datetime('now')
      WHERE id=?`,
     v.empCode, v.biometricId, v.name, v.branchId, v.departmentId, v.section, v.designation, v.grade, v.category, v.status,
-    v.doj, v.dol, v.supervisorId, v.hodId, v.shiftId, v.phone, v.email, v.address, v.remarks, v.otEligible, id,
+    v.doj, v.dol, v.supervisorId, v.hodId, v.shiftId, v.phone, v.email, v.address, v.remarks, v.otEligible,
+    v.designationId, v.gradeId, v.categoryId, v.statusId, id,
   );
   if (empMoves) {
     run(
@@ -238,8 +258,9 @@ router.post('/employees/:id/separate', requirePermission('employees', 'edit'), a
   if (!emp) throw notFound('Employee not found');
   const date = str(req.body?.date, 10) || new Date().toISOString().slice(0, 10);
   if (!isDateString(date)) throw badRequest('Invalid separation date');
+  const separated = resolveEmployeeRefs({ status: 'separated' });
   tx(() => {
-    run(`UPDATE employees SET status = 'separated', dol = ?, updated_at = datetime('now') WHERE id = ?`, date, id);
+    run(`UPDATE employees SET status = ?, status_id = ?, dol = ?, updated_at = datetime('now') WHERE id = ?`, separated.status, separated.statusId, date, id);
     run(
       `INSERT INTO employee_movements (employee_id, kind, from_department_id, to_department_id, effective_date, reason, created_by)
        VALUES (?, 'separation', ?, NULL, ?, ?, ?)`,
@@ -258,7 +279,8 @@ router.post('/employees/:id/reactivate', requirePermission('employees', 'edit'),
   const id = Number(req.params.id);
   const emp = get<any>('SELECT * FROM employees WHERE id = ?', id);
   if (!emp) throw notFound('Employee not found');
-  run(`UPDATE employees SET status = 'active', dol = NULL, updated_at = datetime('now') WHERE id = ?`, id);
+  const active = resolveEmployeeRefs({ status: 'active' });
+  run(`UPDATE employees SET status = ?, status_id = ?, dol = NULL, updated_at = datetime('now') WHERE id = ?`, active.status, active.statusId, id);
   audit(req, { module: 'employees', action: 'reactivate', recordType: 'employee', recordId: id });
   res.json({ ok: true });
 }));

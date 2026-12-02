@@ -261,6 +261,45 @@ export async function syncDueDevices(): Promise<SyncResult[]> {
   return out;
 }
 
+type SiteDetailFields = Pick<DeviceRow, 'protocol' | 'model' | 'firmware_version' | 'push_version' | 'protocol_confirmed'>;
+
+/**
+ * The on-site details a real terminal must have: the exact model and firmware
+ * decide which SDK/protocol to use, a PUSH terminal also reports its ADMS
+ * version, and the confirmation records that someone read these from the
+ * device menu itself.
+ */
+export function missingSiteDetails(device: SiteDetailFields): string[] {
+  const missing: string[] = [];
+  if (!device.model?.trim()) missing.push('exact model');
+  if (!device.firmware_version?.trim()) missing.push('firmware version');
+  if (device.protocol === 'push' && !device.push_version?.trim()) missing.push('ADMS/PUSH version');
+  if (!device.protocol_confirmed) missing.push('on-site protocol confirmation');
+  return missing;
+}
+
+/**
+ * Server-side gate for enabling a terminal. Returns the error message to show,
+ * or null when the terminal may be enabled. Simulators need no site details.
+ */
+export function enableBlockedReason(device: SiteDetailFields): string | null {
+  if (device.protocol === 'simulator') return null;
+  const missing = missingSiteDetails(device);
+  if (!missing.length) return null;
+  return `A real terminal cannot be enabled until its site details are complete. Missing: ${missing.join(', ')}. ` +
+    'Read them from the device (Menu → Info, Menu → Comm) and fill them in under Site details.';
+}
+
+export function integrationReadiness(device: DeviceRow): {
+  applicable: boolean;
+  ready: boolean;
+  missing: string[];
+} {
+  if (device.protocol === 'simulator') return { applicable: false, ready: false, missing: [] };
+  const missing = missingSiteDetails(device);
+  return { applicable: true, ready: missing.length === 0, missing };
+}
+
 export function deviceStatusView(device: DeviceRow) {
   let connection = device.connection_status;
   let detail = device.last_error;
@@ -287,5 +326,6 @@ export function deviceStatusView(device: DeviceRow) {
     statusDetail: detail,
     lastRun: lastSync,
     testMode: device.protocol === 'simulator',
+    integration: integrationReadiness(device),
   };
 }

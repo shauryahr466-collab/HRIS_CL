@@ -13,6 +13,7 @@ import Processing from './pages/Processing';
 import Reconciliation from './pages/Reconciliation';
 import OvertimeReconciliation from './pages/OvertimeReconciliation';
 import LateEarly from './pages/LateEarly';
+import AttendanceCalendar from './pages/AttendanceCalendar';
 import Shifts from './pages/Shifts';
 import Roster from './pages/Roster';
 import Leaves from './pages/Leaves';
@@ -24,6 +25,7 @@ import Users from './pages/Users';
 import Audit from './pages/Audit';
 import Backup from './pages/Backup';
 import Settings from './pages/Settings';
+import Masters from './pages/Masters';
 
 interface NavItem {
   to: string;
@@ -49,6 +51,7 @@ const NAV: NavGroup[] = [
       { to: '/reconciliation', label: 'Daily Reconciliation', module: 'reconciliation', icon: '☑' },
       { to: '/ot-reconciliation', label: 'OT Reconciliation', module: 'ot_reconciliation', icon: '⚖' },
       { to: '/late-early', label: 'Late-In / Early-Out', module: 'late_early', icon: '⏱' },
+      { to: '/calendar', label: 'Attendance Calendar', module: 'muster', icon: '🗓' },
       { to: '/muster', label: 'Monthly Muster Roll', module: 'muster', icon: '▦' },
     ],
   },
@@ -75,6 +78,7 @@ const NAV: NavGroup[] = [
     items: [
       { to: '/users', label: 'User Management', module: 'users', icon: '👥' },
       { to: '/users?tab=roles', label: 'Roles & Permissions', module: 'roles', icon: '🛡' },
+      { to: '/masters', label: 'Master Data', module: 'masters', icon: '🗂' },
       { to: '/audit', label: 'Audit Trail', module: 'audit', icon: '🧾' },
       { to: '/backup', label: 'Backup & Restore', module: 'backup', icon: '💾' },
       { to: '/settings', label: 'System Configuration', module: 'settings', icon: '⚙' },
@@ -153,6 +157,19 @@ function RequireModule({ module, children }: { module: string; children: React.R
       <div className="card card-pad">
         <h2>Access restricted</h2>
         <p className="muted mt8">Your role does not have access to this module. Contact your Super Admin to request access.</p>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
+function RequireSuperAdmin({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (!user?.isSuperAdmin) {
+    return (
+      <div className="card card-pad">
+        <h2>Access restricted</h2>
+        <p className="muted mt8">Master data can only be managed by a Super Admin.</p>
       </div>
     );
   }
@@ -306,6 +323,7 @@ function Shell() {
             <Route path="/roster" element={<RequireModule module="roster"><Roster /></RequireModule>} />
             <Route path="/leaves" element={<RequireModule module="leaves"><Leaves /></RequireModule>} />
             <Route path="/force-attendance" element={<RequireModule module="force_attendance"><ForceAttendance /></RequireModule>} />
+            <Route path="/calendar" element={<RequireModule module="muster"><AttendanceCalendar /></RequireModule>} />
             <Route path="/muster" element={<RequireModule module="muster"><Muster /></RequireModule>} />
             <Route path="/reports" element={<RequireModule module="reports"><Reports /></RequireModule>} />
             <Route path="/import-export" element={<RequireModule module="import_export"><ImportExport /></RequireModule>} />
@@ -313,6 +331,7 @@ function Shell() {
             <Route path="/audit" element={<RequireModule module="audit"><Audit /></RequireModule>} />
             <Route path="/backup" element={<RequireModule module="backup"><Backup /></RequireModule>} />
             <Route path="/settings" element={<RequireModule module="settings"><Settings /></RequireModule>} />
+            <Route path="/masters" element={<RequireSuperAdmin><Masters /></RequireSuperAdmin>} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </main>

@@ -9,17 +9,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { paths } from './data-dir.mjs';
 
 const port = Number(process.env.PORT || 3000);
 const probeHost = process.env.HOST && process.env.HOST !== '0.0.0.0' ? process.env.HOST : '127.0.0.1';
 const healthUrl = `http://${probeHost}:${port}/api/health`;
 
-const dataDir = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : process.platform === 'win32'
-    ? path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'AttendanceSystem')
-    : path.join(os.homedir(), '.local', 'share', 'attendance-system');
-const pidFile = path.join(dataDir, 'run', 'serve.pid');
+const pidFile = path.join(paths.dataDir, 'run', 'serve.pid');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

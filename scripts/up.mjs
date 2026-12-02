@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { paths } from './data-dir.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -25,12 +26,9 @@ const port = Number(process.env.PORT || 3000);
 const probeHost = process.env.HOST && process.env.HOST !== '0.0.0.0' ? process.env.HOST : '127.0.0.1';
 const healthUrl = `http://${probeHost}:${port}/api/health`;
 
-// Same rule as server/src/config.ts, so the log lands in the folder the server uses.
-const dataDir = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : process.platform === 'win32'
-    ? path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'AttendanceSystem')
-    : path.join(os.homedir(), '.local', 'share', 'attendance-system');
+// Resolved by scripts/data-dir.mjs with the same rule as the server, so the log
+// lands in the folder the server actually uses.
+const dataDir = paths.dataDir;
 
 function run(command, args, label) {
   console.log(`[up] ${label} ...`);

@@ -74,7 +74,7 @@ export default function Reports() {
         ) : null}
       />
 
-      <div className="grid" style={{ gridTemplateColumns: '250px 1fr', alignItems: 'start' }}>
+      <div className="grid reports-layout">
         <Card pad={false}>
           <div className="card-header"><h2>Report catalogue</h2></div>
           <div style={{ maxHeight: '70vh', overflowY: 'auto', padding: 8 }}>
@@ -177,7 +177,7 @@ export default function Reports() {
               </div>
               <Card pad={false}>
                 <div className="table-wrap" style={{ maxHeight: '65vh' }}>
-                  <table className="data-table">
+                  <table className="data-table reports-table">
                     <thead><tr>{data.columns.map((c: any) => <th key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.header}</th>)}</tr></thead>
                     <tbody>
                       {loading ? <tr><td colSpan={data.columns.length} className="table-state"><Spinner /> Loading…</td></tr> : null}
@@ -188,6 +188,11 @@ export default function Reports() {
                     </tbody>
                   </table>
                 </div>
+                {data.columns.some((c: any) => c.key === 'bioOt') && data.columns.some((c: any) => c.key === 'ot') ? (
+                  <p className="scroll-note" style={{ padding: '8px 12px 10px' }}>
+                    Bio OT is the biometric figure; Final OT uses the approved overtime reconciliation where one exists and the biometric figure otherwise.
+                  </p>
+                ) : null}
               </Card>
             </>
           ) : loading ? <Card><Spinner /> Generating report…</Card> : null}

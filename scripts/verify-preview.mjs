@@ -10,6 +10,12 @@
  * database and that the seeded 15-minute late / 0-minute early-out grace policy
  * is in force.
  *
+ * The duplicate-prevention check re-submits one punch that is already stored, with the
+ * same INSERT OR IGNORE on the unique employee+timestamp fingerprint that device sync
+ * and Excel import rely on, then rolls the transaction back. It therefore proves a
+ * repeated sync adds nothing while leaving the raw biometric data untouched (no punch,
+ * no import batch, no device status is written).
+ *
  * Usage:
  *   npm run verify:preview
  *   PREVIEW_BASE=http://127.0.0.1:3000 npm run verify:preview
@@ -18,23 +24,29 @@
  *   PREVIEW_USER=hr PREVIEW_PASSWORD=Demo@12345 npm run verify:preview
  *
  * Exit code 0 means every check passed. Any failure prints the reason and exits 1.
+ *
+ * By default the checks run against a throw-away copy of the database, never the
+ * live file. Set PREVIEW_ALLOW_PRODUCTION=1 to check the running server as it is,
+ * or PREVIEW_BASE to check a remote/preview deployment.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { paths, root } from './data-dir.mjs';
+import { freePort, startThrowawayServer, stopServer } from './throwaway-server.mjs';
 
 const PORT = process.env.PORT || 3000;
-const BASE = (process.env.PREVIEW_BASE || `http://127.0.0.1:${PORT}`).replace(/\/+$/, '');
+const SERVER_ENTRY = path.join(root, 'dist-server', 'index.js');
+let BASE = (process.env.PREVIEW_BASE || `http://127.0.0.1:${PORT}`).replace(/\/+$/, '');
 const HOST_HEADER = process.env.PREVIEW_HOST || '';
 const USERNAME = process.env.PREVIEW_USER || 'hr';
 const PASSWORD = process.env.PREVIEW_PASSWORD || 'Demo@12345';
 
-// Same rule as server/src/config.ts, so the database check looks where the server writes.
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : process.platform === 'win32'
-    ? path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'AttendanceSystem')
-    : path.join(os.homedir(), '.local', 'share', 'attendance-system');
+// Resolved by scripts/data-dir.mjs with the same rule as the server, so the
+// database check looks where the server writes.
+let DATA_DIR = paths.dataDir;
+let DB_PATH = paths.dbFile;
 
 const results = [];
 let cookie = '';
@@ -88,7 +100,74 @@ function assetPaths(html) {
   return [...found];
 }
 
+/**
+ * Check a throw-away copy instead of the plant's database.
+ *
+ * The copy is taken with a read-only connection (VACUUM INTO) and served by a
+ * second server on a temp DATA_DIR, so an automated check can never write to live
+ * attendance data. A remote `PREVIEW_BASE` cannot be copied, and
+ * `PREVIEW_ALLOW_PRODUCTION=1` is the explicit opt-in to check the running server
+ * as it is.
+ */
+async function useIsolatedCopy() {
+  if (process.env.PREVIEW_BASE || process.env.PREVIEW_ALLOW_PRODUCTION === '1') return null;
+  const source = DB_PATH;
+  if (!fs.existsSync(source)) throw new Error(`No database at ${source}. Start the app with "npm run up", or set DATA_DIR/DB_FILE to an existing data folder.`);
+  if (!fs.existsSync(SERVER_ENTRY)) throw new Error(`Backend build missing at ${path.relative(root, SERVER_ENTRY)}. Run "npm run build" first.`);
+
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'attendance-preview-'));
+  const dataDir = scratch;
+  const dbFile = path.join(dataDir, 'data', 'attendance.db');
+  fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+
+  const live = new DatabaseSync(source, { readOnly: true });
+  try {
+    live.exec(`VACUUM INTO '${dbFile.replace(/'/g, "''")}'`);
+  } finally {
+    live.close();
+  }
+
+  const port = await freePort();
+  const { child, killOnExit } = await startThrowawayServer({ entry: SERVER_ENTRY, dataDir, port, logFile: path.join(scratch, 'server.log') });
+  // A closed output pipe or a kill must not leave the copied database behind.
+  const removeOnExit = () => {
+    try {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  };
+  process.on('exit', removeOnExit);
+  BASE = `http://127.0.0.1:${port}`;
+  DATA_DIR = dataDir;
+  DB_PATH = dbFile;
+  assert(
+    path.resolve(DB_PATH).startsWith(path.resolve(os.tmpdir()) + path.sep),
+    `the check would run against ${DB_PATH}, which is not a throw-away copy`,
+  );
+  console.log(`Isolated copy of ${source}\n   -> ${dbFile}\nThrowaway server ${BASE}; the live server and its database are not written to.\n`);
+
+  return async () => {
+    process.off('exit', removeOnExit);
+    await stopServer(child, killOnExit);
+    try {
+      fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    } catch (err) {
+      console.log(`Note: could not delete ${scratch}: ${err.message}`);
+    }
+  };
+}
+
 async function main() {
+  const cleanup = await useIsolatedCopy();
+  try {
+    await runChecks();
+  } finally {
+    if (cleanup) await cleanup();
+  }
+}
+
+async function runChecks() {
   console.log(`\n=== PREVIEW END-TO-END CHECK (${BASE}${HOST_HEADER ? `, Host: ${HOST_HEADER}` : ''}) ===\n`);
 
   // ------------------------------------------------------------ the served client
@@ -141,6 +220,7 @@ async function main() {
   // ------------------------------------------------------------ the screens' data
   const today = isoDay(0);
   let punchesTotal = 0;
+  let databaseFile = '';
   await check('Dashboard cards load', async () => {
     const res = await call('GET', `/api/dashboard?date=${today}`);
     assert(res.status === 200, `status ${res.status}: ${JSON.stringify(res.data)}`);
@@ -220,7 +300,9 @@ async function main() {
     assert(res.status === 200, `status ${res.status}: ${JSON.stringify(res.data)}`);
     const reported = String(res.data.databaseFile || '');
     assert(reported.endsWith('attendance.db'), `server reports ${reported || 'no database file'}`);
+    databaseFile = reported;
     assert(String(res.data.dataDirectory) === DATA_DIR, `server data directory ${res.data.dataDirectory}, expected ${DATA_DIR}`);
+    assert(reported === DB_PATH, `server database ${reported}, expected ${DB_PATH}`);
 
     const counts = new Map((res.data.tableCounts ?? []).map((row) => [row.table, Number(row.rows)]));
     const punches = counts.get('raw_punches') ?? 0;
@@ -237,12 +319,49 @@ async function main() {
     return `${databases[0]}, ${punches} raw punches, ${employees} employees, ${templates} templates`;
   });
 
+  // ------------------------------------------------------------ duplicate prevention
+  await check('A repeated sync skips punches that are already stored', async () => {
+    assert(databaseFile && fs.existsSync(databaseFile), 'the database file reported by /api/system/info is not readable');
+    const db = new DatabaseSync(databaseFile);
+    db.exec('PRAGMA busy_timeout = 5000');
+    try {
+      const count = () => Number(db.prepare('SELECT COUNT(*) AS c FROM raw_punches').get().c);
+      const total = count();
+      assert(total > 0, 'raw_punches is empty, there is nothing to test against');
+      const punch = db.prepare(
+        'SELECT id, device_user_id, punch_time FROM raw_punches ORDER BY id DESC LIMIT 1',
+      ).get();
+      assert(punch, 'no stored punch could be read');
+
+      // Re-submit that punch exactly as a repeated sync would: no id, so the only thing
+      // that can skip it is the unique fingerprint built from employee + timestamp.
+      db.exec('BEGIN');
+      try {
+        const res = db.prepare(
+          `INSERT OR IGNORE INTO raw_punches (device_user_id, punch_time, punch_date, fingerprint)
+           SELECT device_user_id, punch_time, punch_date, fingerprint FROM raw_punches WHERE id = ?`,
+        ).run(punch.id);
+        assert(Number(res.changes) === 0, `re-submitting an existing punch added ${res.changes} row(s)`);
+        assert(count() === total, `raw_punches grew from ${total} to ${count()} on a repeated submission`);
+      } finally {
+        db.exec('ROLLBACK');
+      }
+
+      assert(count() === total, `the check changed the table (${total} -> ${count()})`);
+      return `${total} punches; a repeated submission of ${punch.device_user_id} at ${punch.punch_time} was skipped and rolled back`;
+    } finally {
+      db.close();
+    }
+  });
+
+  if (databaseFile) console.log(`\nDatabase used: ${databaseFile}`);
+
   const failures = results.filter((r) => !r.ok);
   console.log(`\n=== ${results.length - failures.length}/${results.length} checks passed ===`);
   if (failures.length) {
     console.log('\nFAILURES:');
     for (const failure of failures) console.log(` - ${failure.name}: ${failure.detail}`);
-    console.log('\nIf the server is not running, start it with: npm run up');
+    console.log('\nFix the failures above, then run the check again.');
     process.exitCode = 1;
   }
 }

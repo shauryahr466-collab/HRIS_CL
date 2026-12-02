@@ -1,9 +1,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { api, fmtDateTime, qs } from '../api';
+import { api, download, fmtDateTime, qs } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Field, Input, Modal, Notice, PageHeader, Select, Tabs, useToast, Spinner } from '../ui';
-import { download } from '../api';
 
 export default function ImportExport() {
   const toast = useToast();
@@ -329,7 +328,14 @@ export default function ImportExport() {
       ) : null}
 
       <Modal open={!!batchDetail} title={`Import batch #${batchDetail?.id ?? ''}`} onClose={() => setBatchDetail(null)} wide
-        footer={<Button variant="primary" onClick={() => setBatchDetail(null)}>Close</Button>}>
+        footer={<>
+          {batchFetch.data?.batch ? (
+            <Button onClick={() => download(`/import/batches/${batchFetch.data.batch.id}/file`, batchFetch.data.batch.file_name)}>
+              Download original file
+            </Button>
+          ) : null}
+          <Button variant="primary" onClick={() => setBatchDetail(null)}>Close</Button>
+        </>}>
         {batchFetch.data ? (
           <div className="stack">
             <dl className="kv">

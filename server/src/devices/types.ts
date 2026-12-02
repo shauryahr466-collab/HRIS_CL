@@ -7,6 +7,9 @@ export interface DeviceRow {
   comm_key: string;
   location: string | null;
   model: string | null;
+  firmware_version: string | null;
+  push_version: string | null;
+  protocol_confirmed: number;
   protocol: 'pull' | 'push' | 'simulator';
   branch_id: number | null;
   sync_interval_minutes: number;

@@ -10,6 +10,7 @@ import type { AuthUser } from '../types';
 import { insertPunches } from './punches';
 import { processAttendance } from './attendance';
 import { isDateString, todayISO } from '../lib/dates';
+import { resolveEmployeeRefs } from './masters';
 
 export interface FieldDef {
   key: string;
@@ -487,9 +488,25 @@ export function commitImport(
           }
           const sup = r.values.supervisor ? get<{ id: number }>('SELECT id FROM employees WHERE emp_code = ? COLLATE NOCASE', r.values.supervisor) : null;
           const hod = r.values.hod ? get<{ id: number }>('SELECT id FROM employees WHERE emp_code = ? COLLATE NOCASE', r.values.hod) : null;
-          const category = r.values.category || 'Permanent';
-          let status = String(r.values.status || 'active').toLowerCase();
-          if (!['active', 'inactive', 'separated'].includes(status)) status = status === 'inactive' ? 'inactive' : 'active';
+          // Imported labels become master rows when they are new, so an HR
+          // workbook never has to be re-formatted before it can be imported.
+          const fullRefs = resolveEmployeeRefs(
+            {
+              designation: r.values.designation,
+              grade: r.values.grade,
+              category: r.values.category || 'Permanent',
+              status: r.values.status || 'active',
+            },
+            { createMissing: true },
+          );
+          const designationRef = r.values.designation ? fullRefs.designationId : existing?.designation_id ?? null;
+          const designation = r.values.designation ? fullRefs.designation : existing?.designation ?? null;
+          const gradeRef = r.values.grade ? fullRefs.gradeId : existing?.grade_id ?? null;
+          const grade = r.values.grade ? fullRefs.grade : existing?.grade ?? null;
+          const categoryRef = r.values.category ? fullRefs.categoryId : existing?.category_id ?? null;
+          const category = r.values.category ? fullRefs.category : existing?.category ?? 'Permanent';
+          const statusRef = r.values.status ? fullRefs.statusId : existing?.status_id ?? null;
+          const status = r.values.status ? fullRefs.status : existing?.status ?? 'active';
           if (existing) {
             if (policy === 'skip_existing') {
               result.skipped++;
@@ -498,17 +515,18 @@ export function commitImport(
             const before = { ...existing };
             run(
               `UPDATE employees SET name = ?, biometric_id = ?, branch_id = ?, department_id = ?, section = ?, designation = ?, grade = ?,
-                 category = ?, status = ?, doj = ?, dol = ?, supervisor_id = ?, hod_id = ?, shift_id = ?, phone = ?, email = ?, address = ?, remarks = ?, updated_at = datetime('now')
+                 category = ?, status = ?, doj = ?, dol = ?, supervisor_id = ?, hod_id = ?, shift_id = ?, phone = ?, email = ?, address = ?, remarks = ?,
+                 designation_id = ?, grade_id = ?, category_id = ?, status_id = ?, updated_at = datetime('now')
                WHERE id = ?`,
               r.values.name || existing.name,
               bio ?? existing.biometric_id,
               branchId ?? existing.branch_id,
               deptId ?? existing.department_id,
               r.values.section ?? existing.section,
-              r.values.designation ?? existing.designation,
-              r.values.grade ?? existing.grade,
-              category || existing.category,
-              status || existing.status,
+              designation,
+              grade,
+              category,
+              status,
               r.values.doj || existing.doj,
               r.values.dol || existing.dol,
               sup?.id ?? existing.supervisor_id,
@@ -518,6 +536,10 @@ export function commitImport(
               r.values.email ?? existing.email,
               r.values.address ?? existing.address,
               r.values.remarks ?? existing.remarks,
+              designationRef,
+              gradeRef,
+              categoryRef,
+              statusRef,
               existing.id,
             );
             result.updated++;
@@ -532,18 +554,18 @@ export function commitImport(
             });
           } else {
             run(
-              `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, section, designation, grade, category, status, doj, dol, supervisor_id, hod_id, shift_id, phone, email, address, remarks, created_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, section, designation, grade, category, status, doj, dol, supervisor_id, hod_id, shift_id, phone, email, address, remarks, created_by, designation_id, grade_id, category_id, status_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               empCode,
               bio,
               r.values.name,
               branchId,
               deptId,
               optStr(r.values.section),
-              optStr(r.values.designation),
-              optStr(r.values.grade),
-              category,
-              status,
+              fullRefs.designation,
+              fullRefs.grade,
+              fullRefs.category,
+              fullRefs.status,
               r.values.doj || null,
               r.values.dol || null,
               sup?.id ?? null,
@@ -554,6 +576,10 @@ export function commitImport(
               optStr(r.values.address),
               optStr(r.values.remarks),
               user.id,
+              fullRefs.designationId,
+              fullRefs.gradeId,
+              fullRefs.categoryId,
+              fullRefs.statusId,
             );
             result.inserted++;
           }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { api, download, qs, hours } from '../api';
 import { useDebounced, useFetch } from '../hooks';
@@ -7,6 +7,7 @@ import {
   Button, Card, DataTable, DateField, Field, Input, Modal, PageHeader, Pagination, Select, TextArea, useToast, StatusBadge as Badge, Column,
 } from '../ui';
 import { dualDate } from '../bs';
+import { type StepDef, type SectionDef, showIfHolds, sectionsFor, stepsFor } from '../formLayout';
 
 interface EmployeeRow {
   id: number;
@@ -42,6 +43,101 @@ const emptyForm = {
   grade: '', category: 'Permanent', status: 'active', doj: '', dol: '', supervisorId: '', hodId: '', phone: '', email: '',
   address: '', remarks: '',
 };
+
+// ---------------------------------------------------------------- data-driven form layout
+// Same pattern as the Shifts form: a layout expressed as data, grouped into
+// steps, with progressive disclosure (show_if) and a sweep that places any
+// field the layout forgot into a final "Other settings" group so a new field
+// can never silently disappear from the form.
+
+interface MasterOption { id: number; code: string; name: string; is_active: number }
+
+type EmployeeOptions = {
+  departments: any[];
+  branches: any[];
+  designations: MasterOption[];
+  grades: MasterOption[];
+  categories: MasterOption[];
+  statuses: MasterOption[];
+  supervisors: any[];
+  shifts: any[];
+};
+
+const masterLabel = (row: MasterOption) => `${row.name}${row.is_active ? '' : ' (inactive)'}`;
+
+const STEPS: StepDef[] = [
+  { key: 'identity', label: 'Identity', hint: 'Employee code, name and device ID.' },
+  { key: 'posting', label: 'Posting', hint: 'Department, branch, section and role.' },
+  { key: 'reporting', label: 'Reporting', hint: 'Supervisor and HOD.' },
+  { key: 'employment', label: 'Employment', hint: 'Joining, leaving and status.' },
+  { key: 'contact', label: 'Contact', hint: 'Phone, email, address and remarks.' },
+];
+
+const LAYOUT: SectionDef[] = [
+  { key: 's1', step: 'identity', title: 'Who this employee is', hint: 'The code is the payroll identity; the biometric ID must match the ID enrolled on the ZKTeco device.', rows: [
+    { name: 'empCode', width: 4 }, { name: 'name', width: 8 }, { name: 'biometricId', width: 6 },
+  ]},
+  { key: 's2', step: 'posting', title: 'Where they work', hint: null, rows: [
+    { name: 'departmentId', width: 6 }, { name: 'branchId', width: 6 },
+    { name: 'section', width: 4 }, { name: 'designation', width: 8 },
+    { name: 'grade', width: 4 }, { name: 'category', width: 4 }, { name: 'shiftId', width: 4 },
+  ]},
+  { key: 's3', step: 'reporting', title: 'Reporting line', hint: null, rows: [
+    { name: 'supervisorId', width: 6 }, { name: 'hodId', width: 6 },
+  ]},
+  { key: 's4', step: 'employment', title: 'Joining & status', hint: null, rows: [
+    { name: 'status', width: 4 }, { name: 'doj', width: 4 }, { name: 'dol', width: 4, showIf: 'status=separated' },
+  ]},
+  { key: 's5', step: 'contact', title: 'Contact & notes', hint: null, rows: [
+    { name: 'phone', width: 4 }, { name: 'email', width: 8 }, { name: 'address', width: 12 }, { name: 'remarks', width: 12 },
+  ]},
+];
+
+const formLayout = {
+  steps: STEPS,
+  layout: LAYOUT,
+};
+
+function renderField(name: string, form: any, update: (patch: any) => void, opts: EmployeeOptions) {
+  switch (name) {
+    case 'empCode': return <Field label="Employee Code" required><Input value={form.empCode} onChange={(e) => update({ empCode: e.target.value })} /></Field>;
+    case 'name': return <Field label="Full Name" required><Input value={form.name} onChange={(e) => update({ name: e.target.value })} /></Field>;
+    case 'biometricId': return <Field label="Biometric / Device ID" hint="Must match the ID enrolled on the ZKTeco device"><Input value={form.biometricId} onChange={(e) => update({ biometricId: e.target.value })} /></Field>;
+    case 'departmentId': return <Field label="Department"><Select value={form.departmentId} onChange={(e) => update({ departmentId: e.target.value })}><option value="">—</option>{opts.departments.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>;
+    case 'branchId': return <Field label="Branch / Location"><Select value={form.branchId} onChange={(e) => update({ branchId: e.target.value })}><option value="">—</option>{opts.branches.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>;
+    case 'section': return <Field label="Section"><Input value={form.section} onChange={(e) => update({ section: e.target.value })} /></Field>;
+    case 'designation': return (
+      <Field label="Designation">
+        <Select value={form.designation} onChange={(e) => update({ designation: e.target.value })}>
+          <option value="">—</option>
+          {form.designation && !opts.designations.some((d) => d.name === form.designation) ? <option value={form.designation}>{form.designation}</option> : null}
+          {opts.designations.map((d) => <option key={d.id} value={d.name}>{masterLabel(d)}</option>)}
+        </Select>
+      </Field>
+    );
+    case 'grade': return (
+      <Field label="Grade">
+        <Select value={form.grade} onChange={(e) => update({ grade: e.target.value })}>
+          <option value="">—</option>
+          {form.grade && !opts.grades.some((g) => g.name === form.grade) ? <option value={form.grade}>{form.grade}</option> : null}
+          {opts.grades.map((g) => <option key={g.id} value={g.name}>{masterLabel(g)}</option>)}
+        </Select>
+      </Field>
+    );
+    case 'category': return <Field label="Employment Category"><Select value={form.category} onChange={(e) => update({ category: e.target.value })}>{opts.categories.map((c) => <option key={c.id} value={c.name}>{masterLabel(c)}</option>)}</Select></Field>;
+    case 'shiftId': return <Field label="Shift"><Select value={form.shiftId} onChange={(e) => update({ shiftId: e.target.value })}><option value="">—</option>{opts.shifts.map((s: any) => <option key={s.id} value={s.id}>{s.name} ({s.start_time}–{s.end_time})</option>)}</Select></Field>;
+    case 'supervisorId': return <Field label="Reporting Supervisor"><Select value={form.supervisorId} onChange={(e) => update({ supervisorId: e.target.value })}><option value="">—</option>{opts.supervisors.map((s: any) => <option key={s.id} value={s.id}>{s.emp_code} · {s.name}</option>)}</Select></Field>;
+    case 'hodId': return <Field label="HOD"><Select value={form.hodId} onChange={(e) => update({ hodId: e.target.value })}><option value="">—</option>{opts.supervisors.map((s: any) => <option key={s.id} value={s.id}>{s.emp_code} · {s.name}</option>)}</Select></Field>;
+    case 'status': return <Field label="Status"><Select value={form.status} onChange={(e) => update({ status: e.target.value })}>{opts.statuses.map((s) => <option key={s.id} value={s.code}>{masterLabel(s)}</option>)}</Select></Field>;
+    case 'doj': return <DateField label="Date of Joining" value={form.doj} onChange={(v) => update({ doj: v })} />;
+    case 'dol': return <DateField label="Date of Leaving" value={form.dol} onChange={(v) => update({ dol: v })} />;
+    case 'phone': return <Field label="Phone"><Input value={form.phone} onChange={(e) => update({ phone: e.target.value })} /></Field>;
+    case 'email': return <Field label="Email"><Input value={form.email} onChange={(e) => update({ email: e.target.value })} /></Field>;
+    case 'address': return <Field label="Address"><Input value={form.address} onChange={(e) => update({ address: e.target.value })} /></Field>;
+    case 'remarks': return <Field label="Remarks"><TextArea value={form.remarks} onChange={(e) => update({ remarks: e.target.value })} /></Field>;
+    default: return <Field label={name}><Input value={form[name] ?? ''} onChange={(e) => update({ [name]: e.target.value })} /></Field>;
+  }
+}
 
 export default function Employees() {
   const toast = useToast();
@@ -192,6 +288,20 @@ export default function Employees() {
     },
   ];
 
+  const options: EmployeeOptions = {
+    departments: meta.data?.departments ?? [],
+    branches: meta.data?.branches ?? [],
+    designations: meta.data?.designations ?? [],
+    grades: meta.data?.grades ?? [],
+    categories: meta.data?.categories ?? [],
+    statuses: meta.data?.statuses ?? [],
+    supervisors: meta.data?.supervisors ?? [],
+    shifts: meta.data?.shifts ?? [],
+  };
+  const update = (patch: any) => setForm((f: any) => ({ ...f, ...patch }));
+  const sections = sectionsFor(formLayout, form);
+  const steps = stepsFor(formLayout, sections);
+
   return (
     <div className="stack">
       <PageHeader
@@ -244,9 +354,7 @@ export default function Employees() {
           <span className="field-label">Status</span>
           <Select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">All</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-            <option value="separated">Separated</option>
+            {(meta.data?.statuses ?? []).map((s: MasterOption) => <option key={s.id} value={s.code}>{s.name}</option>)}
           </Select>
         </label>
       </div>
@@ -273,66 +381,40 @@ export default function Employees() {
           </>
         }
       >
-        <div className="form-grid">
-          <Field label="Employee Code" required><Input value={form.empCode} onChange={(e) => setForm({ ...form, empCode: e.target.value })} /></Field>
-          <Field label="Full Name" required><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-          <Field label="Biometric / Device ID" hint="Must match the ID enrolled on the ZKTeco device">
-            <Input value={form.biometricId} onChange={(e) => setForm({ ...form, biometricId: e.target.value })} />
-          </Field>
-          <Field label="Department">
-            <Select value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
-              <option value="">—</option>
-              {(meta.data?.departments ?? []).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Branch / Location">
-            <Select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })}>
-              <option value="">—</option>
-              {(meta.data?.branches ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Section"><Input value={form.section} onChange={(e) => setForm({ ...form, section: e.target.value })} /></Field>
-          <Field label="Designation"><Input value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} /></Field>
-          <Field label="Grade"><Input value={form.grade} onChange={(e) => setForm({ ...form, grade: e.target.value })} /></Field>
-          <Field label="Employment Category">
-            <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-              {(meta.data?.categories ?? ['Permanent']).map((c: string) => <option key={c}>{c}</option>)}
-            </Select>
-          </Field>
-          <Field label="Status">
-            <Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-              <option value="separated">Separated</option>
-            </Select>
-          </Field>
-          <DateField label="Date of Joining" value={form.doj} onChange={(v) => setForm({ ...form, doj: v })} />
-          <DateField label="Date of Leaving" value={form.dol} onChange={(v) => setForm({ ...form, dol: v })} />
-          <Field label="Reporting Supervisor">
-            <Select value={form.supervisorId} onChange={(e) => setForm({ ...form, supervisorId: e.target.value })}>
-              <option value="">—</option>
-              {(meta.data?.supervisors ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.emp_code} · {s.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="HOD">
-            <Select value={form.hodId} onChange={(e) => setForm({ ...form, hodId: e.target.value })}>
-              <option value="">—</option>
-              {(meta.data?.supervisors ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.emp_code} · {s.name}</option>)}
-            </Select>
-          </Field>
-          <Field label="Shift">
-            <Select value={form.shiftId} onChange={(e) => setForm({ ...form, shiftId: e.target.value })}>
-              <option value="">—</option>
-              {(meta.data?.shifts ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.name} ({s.start_time}–{s.end_time})</option>)}
-            </Select>
-          </Field>
-          <Field label="Phone"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
-          <Field label="Email"><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-          <Field label="Address"><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field>
-          <div style={{ gridColumn: '1 / -1' }}>
-            <Field label="Remarks"><TextArea value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} /></Field>
-          </div>
+        <div className="form-step-bar">
+          {steps.map((st) => (
+            <button
+              key={st.key}
+              type="button"
+              className="form-step-pill"
+              title={st.hint}
+              onClick={() => document.getElementById(`employee-step-${st.key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            >
+              <strong>{st.index}</strong> {st.label}
+            </button>
+          ))}
         </div>
+        {steps.map((st) => (
+          <div key={st.key} id={`employee-step-${st.key}`} className="form-step-block">
+            {st.sections.map((sec) => (
+              <div key={sec.key} className="form-section">
+                <h3>{sec.title}</h3>
+                {sec.hint ? <p className="small muted" style={{ margin: '0 0 8px' }}>{sec.hint}</p> : null}
+                <div className="form-layout">
+                  {sec.rows.map((r) => (
+                    <div
+                      key={r.name}
+                      className="form-field"
+                      style={{ '--span': r.width, display: showIfHolds(form, r.showIf) ? undefined : 'none' } as CSSProperties}
+                    >
+                      {renderField(r.name, form, update, options)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
       </Modal>
 
       {/* Detail */}

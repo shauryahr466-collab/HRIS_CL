@@ -3,6 +3,7 @@ import { all, get, run, tx } from '../db';
 import { hashPassword, passwordProblem, requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, forbidden, notFound, optStr, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
+import { deactivateAccount, revokeSessions } from '../services/users';
 import { ACTIONS, MODULES, moduleActions } from '../catalog';
 
 const router = Router();
@@ -87,7 +88,7 @@ router.put('/users/:id', requirePermission('users', 'edit'), ah((req, res) => {
     isActive,
     id,
   );
-  if (!isActive) run('DELETE FROM sessions WHERE user_id = ?', id);
+  if (!isActive) revokeSessions(id);
   audit(req, {
     module: 'users',
     action: 'edit',
@@ -108,7 +109,7 @@ router.post('/users/:id/reset-password', requirePermission('users', 'manage_user
   const problem = passwordProblem(password);
   if (problem) throw badRequest(problem);
   run('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = datetime(\'now\') WHERE id = ?', hashPassword(password), id);
-  run('DELETE FROM sessions WHERE user_id = ?', id);
+  revokeSessions(id);
   audit(req, { module: 'users', action: 'reset_password', recordType: 'user', recordId: id });
   res.json({ ok: true });
 }));
@@ -116,11 +117,9 @@ router.post('/users/:id/reset-password', requirePermission('users', 'manage_user
 router.delete('/users/:id', requirePermission('users', 'delete'), ah((req, res) => {
   const id = Number(req.params.id);
   if (id === req.user!.id) throw badRequest('You cannot deactivate your own account');
-  const target = get<any>('SELECT u.*, r.is_super_admin FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = ?', id);
-  if (!target) throw notFound('User not found');
-  if (target.is_super_admin && !req.user!.isSuperAdmin) throw forbidden('Only a Super Admin can deactivate a Super Admin account');
-  run('UPDATE users SET is_active = 0, updated_at = datetime(\'now\') WHERE id = ?', id);
-  run('DELETE FROM sessions WHERE user_id = ?', id);
+  const result = deactivateAccount(id, { allowSuperAdmin: req.user!.isSuperAdmin });
+  if (result.blocked === 'not_found') throw notFound('User not found');
+  if (result.blocked === 'super_admin') throw forbidden('Only a Super Admin can deactivate a Super Admin account');
   audit(req, { module: 'users', action: 'deactivate', recordType: 'user', recordId: id });
   res.json({ ok: true });
 }));

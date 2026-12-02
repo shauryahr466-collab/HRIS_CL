@@ -5,7 +5,7 @@ import { all, get, run, tableCounts, integrityCheck } from '../db';
 import { requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, notFound, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
-import { APP_VERSION, DATA_DIR, DB_FILE, BACKUP_DIR } from '../config';
+import { APP_VERSION, CONFIG_FILE, DATA_DIR, DATA_DIR_SOURCE, DB_FILE, DB_FILE_SOURCE, BACKUP_DIR } from '../config';
 import { createBackup, deleteBackup, health, lastBackup, listBackups, restoreBackup } from '../services/backup';
 import { settingsMap } from '../db/seed';
 import { realtimeStatus } from '../realtime';
@@ -183,7 +183,10 @@ router.get('/system/info', requirePermission('settings', 'view'), ah((_req, res)
     node: process.version,
     platform: `${process.platform} ${process.arch}`,
     dataDirectory: DATA_DIR,
+    dataDirectorySource: DATA_DIR_SOURCE,
     databaseFile: DB_FILE,
+    databaseFileSource: DB_FILE_SOURCE,
+    configFile: CONFIG_FILE,
     uploads: path.join(DATA_DIR, 'uploads'),
     backups: BACKUP_DIR,
     tableCounts: tableCounts(),

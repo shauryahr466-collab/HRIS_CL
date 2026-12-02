@@ -1,6 +1,6 @@
 import { all, get, run, tx } from '../db';
 import { badRequest } from '../lib/http';
-import { isDateString, todayNepalISO } from '../lib/dates';
+import { hmToMinutes, isDateString, todayNepalISO } from '../lib/dates';
 import { employeeScope } from '../lib/scope';
 import type { AuthUser } from '../types';
 
@@ -50,13 +50,16 @@ export interface OvertimeDecisionInput extends OvertimeFilters {
   user?: AuthUser;
 }
 
+/**
+ * Minutes from an h:mm entry. OT is entered and shown as hours ("2:30"), so the
+ * API takes the same form instead of raw minutes.
+ */
 function minutes(value: unknown, fallback: number, label: string): number {
   if (value === undefined || value === null || value === '') return fallback;
-  const n = Number(value);
-  if (!Number.isFinite(n)) throw badRequest(`${label} must be a number of minutes`);
-  if (n < 0) throw badRequest(`${label} cannot be negative`);
-  if (n > MAX_OT_MINUTES) throw badRequest(`${label} cannot be more than 24 hours`);
-  return Math.round(n);
+  const parsed = hmToMinutes(String(value));
+  if (parsed === null) throw badRequest(`${label} must be in h:mm form, for example 2:30`);
+  if (parsed > MAX_OT_MINUTES) throw badRequest(`${label} cannot be more than 24:00`);
+  return parsed;
 }
 
 export function calculateOvertime(bioOtMinutes: number, supervisorOtMinutes: number, gatePassMinutes: number): OvertimeCalculation {
@@ -231,13 +234,15 @@ export function exportOvertimeRecon(filters: OvertimeFilters, user?: AuthUser) {
 }
 
 export function saveOvertimeRecon(
-  input: { employeeId: number; workDate: string; supervisorOtMinutes?: number; gatePassMinutes?: number; remarks?: string },
+  input: { employeeId: number; workDate: string; supervisorOtMinutes?: string; gatePassMinutes?: string; remarks?: string },
   user: AuthUser,
 ) {
   const employeeId = Number(input.employeeId);
   const workDate = String(input.workDate ?? '');
   if (!Number.isInteger(employeeId) || employeeId <= 0) throw badRequest('Select a valid employee');
   if (!isDateString(workDate)) throw badRequest('A valid work date is required');
+  const remarks = String(input.remarks ?? '').trim().slice(0, 400);
+  if (!remarks) throw badRequest('Remarks are required to save an overtime reconciliation');
 
   const attendance = get<{ ot_minutes: number }>(
     'SELECT ot_minutes FROM attendance_daily WHERE employee_id = ? AND work_date = ?',
@@ -284,7 +289,7 @@ export function saveOvertimeRecon(
       calc.gatePassMinutes,
       calc.finalOtMinutes,
       calc.hrSavingMinutes,
-      String(input.remarks ?? '').trim().slice(0, 400) || null,
+      remarks,
       user.id,
     );
   });
@@ -368,13 +373,14 @@ function resolveTargets(input: OvertimeDecisionInput, user?: AuthUser): Overtime
 
 export function decideOvertimeRecon(input: OvertimeDecisionInput, user: AuthUser) {
   if (!['approve', 'reject', 'reopen'].includes(input.action)) throw badRequest('Unknown overtime action');
+  const remarks = String(input.remarks ?? '').trim().slice(0, 400);
+  if (!remarks) throw badRequest('Remarks are required for an overtime decision');
   const targets = resolveTargets(input, user);
   if (!targets.length) throw badRequest('No overtime rows matched this action');
 
   let updated = 0;
   let finalOtMinutes = 0;
   let hrSavingMinutes = 0;
-  const remarks = String(input.remarks ?? '').trim().slice(0, 400) || null;
 
   tx(() => {
     for (const target of targets) {

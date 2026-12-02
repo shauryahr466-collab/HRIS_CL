@@ -259,3 +259,13 @@ export function hoursLabel(minutes: number): string {
   const m = Math.abs(Math.round(minutes % 60));
   return `${h}:${pad(m)}`;
 }
+
+/**
+ * Minutes from an hours entry in h:mm form, e.g. "2:30" is 150. Returns null
+ * when the text is not h:mm, so callers can report the field that was wrong.
+ */
+export function hmToMinutes(value: string): number | null {
+  const m = /^(\d{1,3}):([0-5]\d)$/.exec(String(value ?? '').trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}

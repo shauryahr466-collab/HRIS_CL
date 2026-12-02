@@ -14,6 +14,9 @@
 - There is **no offline client database**. If the server is down, clients cannot record or approve —
   this is intentional, so two conflicting datasets can never exist.
 - Do not copy `attendance.db` to another PC and start a second server against it.
+- Every record lives in that one file — attendance, raw biometric punches, employees, approvals and the saved
+  Excel mapping templates. There is no external database: the server does not read `DATABASE_URL` or need any
+  internet connection, so Excel import/export templates work on an isolated plant network.
 - Do not put `DATA_DIR` on a network share or OneDrive-synced folder.
 
 ## Network requirements

@@ -6,6 +6,7 @@ import { Button, Card, DataTable, Field, Input, Modal, Notice, PageHeader, Selec
 
 const emptyDevice = {
   name: '', serialNumber: '', ip: '', port: 4370, commKey: '0', location: '', model: '',
+  firmwareVersion: '', pushVersion: '', protocolConfirmed: false,
   protocol: 'pull', syncIntervalMinutes: 5, overlapMinutes: 120, isEnabled: true, branchId: '',
 };
 
@@ -46,6 +47,8 @@ export default function Devices() {
     setForm({
       name: d.name, serialNumber: d.serial_number, ip: d.ip ?? '', port: d.port, commKey: d.comm_key,
       location: d.location ?? '', model: d.model ?? '', protocol: d.protocol,
+      firmwareVersion: d.firmware_version ?? '', pushVersion: d.push_version ?? '',
+      protocolConfirmed: !!d.protocol_confirmed,
       syncIntervalMinutes: d.sync_interval_minutes, overlapMinutes: d.overlap_minutes, isEnabled: !!d.is_enabled, branchId: d.branch_id ?? '',
     });
     setTestResult(null);
@@ -138,6 +141,24 @@ export default function Devices() {
         </div>
       ),
     },
+    {
+      key: 'integration',
+      header: 'Site Details',
+      render: (r) => {
+        const integration = r.integration ?? { applicable: r.protocol !== 'simulator', ready: false, missing: [] };
+        if (!integration.applicable) return <span className="muted small">Test mode</span>;
+        return (
+          <div>
+            <span className={`badge tone-${integration.ready ? 'green' : 'amber'}`}>
+              {integration.ready ? 'Verified' : `${integration.missing.length} detail(s) needed`}
+            </span>
+            {!integration.ready && integration.missing.length ? (
+              <div className="small muted" style={{ maxWidth: 220 }}>{integration.missing.join(', ')}</div>
+            ) : null}
+          </div>
+        );
+      },
+    },
     { key: 'last_sync_at', header: 'Last Sync', render: (r) => (r.last_sync_at ? fmtDateTime(r.last_sync_at) : 'Never') },
     { key: 'total_downloaded', header: 'Downloaded', align: 'right', render: (r) => Number(r.total_downloaded || 0).toLocaleString() },
     {
@@ -188,6 +209,13 @@ export default function Devices() {
         <StatCard label="Disabled" value={data?.summary?.disabled ?? 0} tone="slate" />
         <StatCard label="Records Downloaded" value={Number(data?.summary?.totalRecords ?? 0).toLocaleString()} tone="teal" />
       </div>
+
+      {(data?.rows ?? []).some((d: any) => d.integration?.applicable && !d.integration.ready) ? (
+        <Notice tone="info">
+          Fill in the exact model, firmware version and protocol confirmation on each real terminal before enabling it. The device list
+          shows what is still missing for every placeholder.
+        </Notice>
+      ) : null}
 
       {data?.summary?.testMode ? (
         <Notice tone="warn">
@@ -241,7 +269,13 @@ export default function Devices() {
               <option value="simulator">Simulator (test mode)</option>
             </Select>
           </Field>
-          <Field label="Model / firmware"><Input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="e.g. ZKTeco K40, F18, MB460" /></Field>
+          <Field label="Exact model" hint="From the device label or Menu → Info"><Input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="e.g. ZKTeco MB2000/ID" /></Field>
+          <Field label="Firmware version" hint="Menu → Info / Firmware Version, e.g. 6.60.1.0"><Input value={form.firmwareVersion} onChange={(e) => setForm({ ...form, firmwareVersion: e.target.value })} placeholder="6.60.1.0" /></Field>
+          {form.protocol === 'push' ? (
+            <Field label="ADMS / PUSH version" hint="Reported in the device's Cloud Server/ADMS screen; also captured from the first heartbeat">
+              <Input value={form.pushVersion} onChange={(e) => setForm({ ...form, pushVersion: e.target.value })} placeholder="e.g. 2.2.14" />
+            </Field>
+          ) : null}
           <Field label="IP address" hint={form.protocol === 'push' ? 'Not required for PUSH devices' : 'LAN address of the terminal'}>
             <Input value={form.ip} onChange={(e) => setForm({ ...form, ip: e.target.value })} disabled={form.protocol === 'push'} placeholder="192.168.10.201" />
           </Field>
@@ -258,6 +292,18 @@ export default function Devices() {
               <option value="0">Disabled</option>
             </Select>
           </Field>
+          <Field label="On-site verification" hint="Confirm model, firmware and protocol from the device itself">
+            <Select value={form.protocolConfirmed ? '1' : '0'} onChange={(e) => setForm({ ...form, protocolConfirmed: e.target.value === '1' })}>
+              <option value="0">Not yet verified</option>
+              <option value="1">Model, firmware and protocol verified on site</option>
+            </Select>
+          </Field>
+          {form.isEnabled && form.protocol !== 'simulator' && (!form.model || !form.firmwareVersion || !form.protocolConfirmed || (form.protocol === 'push' && !form.pushVersion)) ? (
+            <Notice tone="warn">
+              This terminal cannot be enabled until the exact model, firmware version{form.protocol === 'push' ? ', ADMS/PUSH version' : ''} and
+              on-site protocol confirmation are filled in. Leave it disabled and save the details first.
+            </Notice>
+          ) : null}
         </div>
         {form.protocol === 'simulator' ? (
           <Notice tone="warn">

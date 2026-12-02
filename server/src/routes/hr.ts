@@ -3,9 +3,10 @@ import { all, get, run, tx } from '../db';
 import { requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, notFound, optStr, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
-import { diffDays, isDateString } from '../lib/dates';
+import { currentBsYearMonth, diffDays, isDateString } from '../lib/dates';
 import { employeeScope } from '../lib/scope';
 import { processAttendance } from '../services/attendance';
+import { bsYearChoices, bsYearFor, checkLeaveBalance, leaveBalances, leaveYearRange, saveLeaveBalance } from '../services/leaveBalances';
 import { broadcast } from '../realtime';
 
 const router = Router();
@@ -15,14 +16,101 @@ router.get('/leave-types', requireAuth, ah((_req, res) => {
   res.json({ rows: all('SELECT * FROM leave_types ORDER BY name') });
 }));
 
+function entitlementDays(value: unknown, fallback = 0): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const days = Number(value);
+  if (!Number.isFinite(days) || days < 0 || days > 1000) {
+    throw badRequest('Annual entitlement must be a number of days between 0 and 1000 (0 means not balance-tracked)');
+  }
+  return Math.round(days * 100) / 100;
+}
+
 router.post('/leave-types', requirePermission('leaves', 'create'), ah((req, res) => {
   const code = str(req.body?.code, 10).toUpperCase();
   const name = str(req.body?.name, 80);
   if (!code || !name) throw badRequest('Leave type code and name are required');
   if (get('SELECT id FROM leave_types WHERE code = ? COLLATE NOCASE', code)) throw badRequest('Leave type code already exists');
-  const result = run('INSERT INTO leave_types (code, name, is_paid) VALUES (?, ?, ?)', code, name, req.body?.isPaid === false ? 0 : 1);
-  audit(req, { module: 'leaves', action: 'create_type', recordType: 'leave_type', recordId: result.lastInsertRowid, after: { code, name } });
+  const days = entitlementDays(req.body?.entitlementDays, 0);
+  const result = run(
+    'INSERT INTO leave_types (code, name, is_paid, entitlement_days) VALUES (?, ?, ?, ?)',
+    code,
+    name,
+    req.body?.isPaid === false ? 0 : 1,
+    days,
+  );
+  audit(req, { module: 'leaves', action: 'create_type', recordType: 'leave_type', recordId: result.lastInsertRowid, after: { code, name, entitlementDays: days } });
   res.status(201).json({ id: result.lastInsertRowid });
+}));
+
+router.put('/leave-types/:id', requirePermission('leaves', 'edit'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const before = get<any>('SELECT * FROM leave_types WHERE id = ?', id);
+  if (!before) throw notFound('Leave type not found');
+  const name = req.body?.name === undefined ? before.name : str(req.body.name, 80);
+  if (!name) throw badRequest('Leave type name is required');
+  const isPaid = req.body?.isPaid === undefined ? before.is_paid : req.body.isPaid === false || req.body.isPaid === 0 ? 0 : 1;
+  const isActive = req.body?.isActive === undefined ? before.is_active : req.body.isActive === false || req.body.isActive === 0 ? 0 : 1;
+  const days = entitlementDays(req.body?.entitlementDays, Number(before.entitlement_days));
+  run(
+    'UPDATE leave_types SET name = ?, is_paid = ?, is_active = ?, entitlement_days = ? WHERE id = ?',
+    name,
+    isPaid,
+    isActive,
+    days,
+    id,
+  );
+  audit(req, {
+    module: 'leaves',
+    action: 'update_type',
+    recordType: 'leave_type',
+    recordId: id,
+    before: { name: before.name, isPaid: before.is_paid, isActive: before.is_active, entitlementDays: before.entitlement_days },
+    after: { name, isPaid, isActive, entitlementDays: days },
+  });
+  broadcast('leaves.updated', {});
+  res.json({ id });
+}));
+
+// ------------------------------------------------------------------ leave balances
+router.get('/leave-balances', requirePermission('leaves', 'view'), ah((req, res) => {
+  const requested = Number(req.query.bsYear);
+  const defaultYear = isDateString(req.query.date) ? bsYearFor(String(req.query.date)) : currentBsYearMonth().year;
+  const bsYear = Number.isInteger(requested) && requested >= 2000 && requested <= 2200 ? requested : defaultYear;
+  const employeeId = Number(req.query.employeeId) || undefined;
+  const leaveTypeId = Number(req.query.leaveTypeId) || undefined;
+  const departmentId = Number(req.query.departmentId) || undefined;
+  const rows = leaveBalances({
+    bsYear,
+    employeeId,
+    leaveTypeId,
+    departmentId,
+    user: req.user,
+    includeUntracked: Boolean(employeeId && leaveTypeId),
+  });
+  const range = leaveYearRange(bsYear);
+  res.json({ bsYear, from: range.from, to: range.to, years: bsYearChoices(), rows });
+}));
+
+router.put('/leave-balances', requirePermission('leaves', 'edit'), ah((req, res) => {
+  const row = saveLeaveBalance({
+    employeeId: Number(req.body?.employeeId),
+    leaveTypeId: Number(req.body?.leaveTypeId),
+    bsYear: Number(req.body?.bsYear),
+    entitlementDays: req.body?.entitlementDays,
+    carryForwardDays: req.body?.carryForwardDays,
+    adjustmentDays: req.body?.adjustmentDays,
+    remarks: req.body?.remarks,
+    userId: req.user!.id,
+  });
+  audit(req, {
+    module: 'leaves',
+    action: 'adjust_balance',
+    recordType: 'leave_balance',
+    recordId: `${row.employee_id}:${row.leave_type_id}:${row.bs_year}`,
+    after: { entitlement: row.entitlement, carryForward: row.carryForward, adjustment: row.adjustment, accrued: row.accrued, available: row.available },
+  });
+  broadcast('leaves.updated', {});
+  res.json({ row });
 }));
 
 // ------------------------------------------------------------------ leaves
@@ -68,6 +156,7 @@ router.post('/leaves', requirePermission('leaves', 'create'), ah((req, res) => {
   )?.c ?? 0;
   if (overlap) throw badRequest('This employee already has a leave request overlapping these dates');
   const days = diffDays(fromDate, toDate) + 1;
+  checkLeaveBalance({ employeeId, leaveTypeId, fromDate, days });
   const result = run(
     `INSERT INTO leaves (employee_id, leave_type_id, from_date, to_date, days, reason, status, applied_by)
      VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
@@ -84,6 +173,18 @@ function decideLeave(req: any, status: 'approved' | 'rejected') {
   if (!leave) throw notFound('Leave request not found');
   if (leave.status !== 'pending') throw badRequest(`This leave request is already ${leave.status}`);
   tx(() => {
+    // Re-check on approval: the balance may have changed since the request was
+    // filed (another leave approved, or the entitlement adjusted). The request
+    // is already counted as pending, so it is excluded from its own check.
+    if (status === 'approved') {
+      checkLeaveBalance({
+        employeeId: leave.employee_id,
+        leaveTypeId: leave.leave_type_id,
+        fromDate: leave.from_date,
+        days: Number(leave.days),
+        excludeLeaveId: id,
+      });
+    }
     run(`UPDATE leaves SET status = ?, approved_by = ?, approved_at = datetime('now'), remarks = ? WHERE id = ?`, status, req.user!.id, optStr(req.body?.remarks, 400), id);
   });
   if (status === 'approved') {

@@ -3,6 +3,7 @@ import { hashPassword } from '../auth';
 import { addDays, eachDate, todayISO } from '../lib/dates';
 import { syncDevice } from '../services/sync';
 import { processAttendance } from '../services/attendance';
+import { ensureEmployeeMasterRefs } from '../services/masters';
 
 /**
  * Realistic sample plant data for demonstration and testing.
@@ -139,6 +140,9 @@ export async function seedDemo(log: (msg: string) => void = () => {}) {
           `98${String(10000000 + seq * 137).slice(0, 8)}`,
         );
       }
+      // Turn every designation/grade/category used above into a master row and
+      // fill the new reference columns, so the demo starts fully linked.
+      ensureEmployeeMasterRefs();
       log(`Created ${seq} demo employees (including ${heads.size} department heads)`);
 
       for (const [date, name] of HOLIDAYS) {

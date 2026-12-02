@@ -27,14 +27,60 @@ scripts\install.bat
 ```
 
 It performs `npm ci`, builds server and client, runs migrations and seeds reference data. This takes a
-few minutes the first time. The database is created at:
+few minutes the first time. Where the database and the other data live is set in
+`attendance.config.json` in the application folder:
+
+```json
+{
+  "dataDir": "D:\\AttendanceAppData",
+  "dbFile": "D:\\AttendanceAppData\\Database\\attendance.db"
+}
+```
+
+`dataDir` holds `backups\`, `uploads\` and `logs\`; `dbFile` is the one central database. Edit the file
+before the first start, use a local disk (not a network drive or OneDrive), and keep the folder out of the
+application folder so program updates never touch data. If the file is missing, the program falls back to
+`%PROGRAMDATA%\AttendanceSystem`; the `DATA_DIR` / `DB_FILE` environment variables override the file.
+
+**System Configuration → System information** shows the data folder, the database file and which of these
+settings chose them, so you can confirm the server is on `D:\AttendanceAppData` rather than the fallback.
+
+The file is **machine-specific, not a secret**: it contains no passwords, only this PC's folder names, and it
+is safe to edit when the folders move. A machine without the file simply uses the
+`%PROGRAMDATA%\AttendanceSystem` default.
+
+If this PC already has data in the old default folder, copy it **once**, with the server stopped, before the
+first start on the new configuration:
+
+```bat
+mkdir "D:\AttendanceAppData\Database"
+copy "C:\ProgramData\AttendanceSystem\data\attendance.db" "D:\AttendanceAppData\Database\attendance.db"
+```
+
+Do not run the server against both folders. Start it once, then confirm the database file size and row counts
+on System Configuration → System information.
+
+## Remove the demo sign-in accounts (go live)
+
+If the demo dataset was ever seeded, six sample logins exist (`hr`, `supervisor`, `hod`, `payroll`,
+`viewer`, `auditor`, all with `Demo@12345`). Disable them with one command from the project folder:
 
 ```
-%PROGRAMDATA%\AttendanceSystem\data\attendance.db
+npm run demo:off
 ```
 
-To use another location, create a system environment variable `DATA_DIR`, e.g. `D:\AttendanceData`,
-before running the installer. Use a local disk, not a network drive.
+or double-click `scripts\disable-demo-users.bat`. It uses the application's own data path, so it changes
+the database named in `attendance.config.json` (`D:\AttendanceAppData\Database\attendance.db` here) and
+prints the file it opened. For each demo account it deactivates the account, revokes any active session,
+and writes an audit entry; it refuses to touch `admin` or any Super Admin account, and it is safe to run
+while the server is running and to run again later.
+
+## Automated checks never write to live data
+
+`npm test` uses a throw-away `DATA_DIR`/`DB_FILE` under the temp folder, and `npm run verify:preview` snapshots
+the database read-only into a temporary copy and checks a throwaway server on it. `npm run verify:paths` proves
+the resolution above from an unrelated working directory with a temporary folder. None of them writes to
+`D:\AttendanceAppData\Database\attendance.db`, even with `attendance.config.json` present.
 
 ## 4. Start
 
@@ -56,10 +102,12 @@ Use **Task Scheduler**:
 
 1. Create Task → "Run whether user is logged on or not".
 2. Trigger: **At startup**, delay 30 seconds.
-3. Action: Start a program → `C:\AttendanceSystem\scripts\start-server.bat`
-   (or `node.exe` with argument `C:\AttendanceSystem\dist-server\index.js` and "Start in"
-   `C:\AttendanceSystem`).
+3. Action: Start a program → `D:\AttendanceApp\scripts\start-server.bat`
+   (or `node.exe` with argument `D:\AttendanceApp\dist-server\index.js`).
 4. Disable "Stop the task if it runs longer than…".
+
+"Start in" does not matter: the data folder comes from `attendance.config.json` in the application folder,
+never from the working directory.
 
 Alternatively use [NSSM](https://nssm.cc) to install `node dist-server\index.js` as a Windows service with
 `AppDirectory` set to the project folder and `DATA_DIR` in the environment.
@@ -82,6 +130,7 @@ Run this in an elevated Command Prompt.
 - [ ] Create branches, departments and shifts (or import the employee master).
 - [ ] Import the existing employee master Excel (`tbl_Master` layout) and review rejected rows.
 - [ ] Create real user accounts and assign roles — never share the `admin` account.
+- [ ] Run `npm run demo:off` (or `scripts\disable-demo-users.bat`) to disable the seeded demo logins.
 - [ ] Register devices, but keep them disabled until connectivity is verified (see ZKTECO_INTEGRATION.md).
 - [ ] Confirm automatic backups are enabled and run one manual backup.
 - [ ] Point the existing ZKTeco software and this system at the same terminals without double-counting

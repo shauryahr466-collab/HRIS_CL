@@ -24,6 +24,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { paths } from './data-dir.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const port = Number(process.env.PORT || 3000);
@@ -32,11 +33,9 @@ const probeHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
 const healthUrl = `http://${probeHost}:${port}/api/health`;
 const entry = path.join(root, 'dist-server', 'index.js');
 
-const dataDir = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : process.platform === 'win32'
-    ? path.join(process.env.PROGRAMDATA || 'C:\\ProgramData', 'AttendanceSystem')
-    : path.join(os.homedir(), '.local', 'share', 'attendance-system');
+// Same rule as the server (scripts/data-dir.mjs), so the PID file and the log
+// are found by `npm run down` and by the operator.
+const dataDir = paths.dataDir;
 const runDir = path.join(dataDir, 'run');
 const pidFile = path.join(runDir, 'serve.pid');
 

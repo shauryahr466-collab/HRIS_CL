@@ -3,6 +3,15 @@ import { settingsMap } from '../db/seed';
 import { addDays, todayISO } from '../lib/dates';
 import { broadcast } from '../realtime';
 
+/**
+ * Minutes to charge for a deviation beyond the grace window. Compared in
+ * seconds: a punch exactly at the boundary is on time, one second beyond it
+ * charges one minute.
+ */
+function chargeableMinutes(deviationMs: number, graceMin: number) {
+  return Math.max(0, Math.ceil((deviationMs / 1000 - graceMin * 60) / 60));
+}
+
 export interface ShiftRow {
   id: number;
   code: string;
@@ -247,15 +256,9 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
         }
         worked = Math.max(0, worked);
 
-        let late = 0;
-        if (inDate) {
-          late = Math.max(0, Math.round((inDate.getTime() - inst.start.getTime()) / 60000) - graceLate);
-        }
-        let early = 0;
+        const late = inDate ? chargeableMinutes(inDate.getTime() - inst.start.getTime(), graceLate) : 0;
         const shiftEnded = now >= inst.end;
-        if (outDate && shiftEnded) {
-          early = Math.max(0, Math.round((inst.end.getTime() - outDate.getTime()) / 60000) - graceEarly);
-        }
+        const early = outDate && shiftEnded ? chargeableMinutes(inst.end.getTime() - outDate.getTime(), graceEarly) : 0;
 
         const otThreshold = shift.ot_after_minutes ?? 0;
         let ot = 0;

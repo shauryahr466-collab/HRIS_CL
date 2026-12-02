@@ -25,9 +25,17 @@ function touchHeartbeat(serial: string, ip?: string, query?: Record<string, any>
   );
   const device = get<{ id: number }>('SELECT id FROM devices WHERE serial_number = ?', serial);
   if (device) {
+    // Capture the firmware/push version the terminal reports so the on-site
+    // details are filled automatically where the firmware supplies them.
     run(
-      `UPDATE devices SET connection_status = 'connected', last_status_at = ?, updated_at = datetime('now') WHERE id = ?`,
+      `UPDATE devices
+          SET connection_status = 'connected', last_status_at = ?, updated_at = datetime('now'),
+              firmware_version = COALESCE(firmware_version, ?),
+              push_version = COALESCE(push_version, ?)
+        WHERE id = ?`,
       now,
+      query?.firmware ? String(query.firmware) : null,
+      query?.pushver ? String(query.pushver) : null,
       device.id,
     );
   }

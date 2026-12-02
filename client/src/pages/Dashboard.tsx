@@ -73,7 +73,7 @@ export default function Dashboard() {
           label="Final OT Today"
           value={hours(cards.otMinutes)}
           tone="teal"
-          hint={`After OT reconciliation · bio OT ${hours(cards.bioOtMinutes)}${cards.otReconciled ? ` · ${cards.otReconciled} approved` : ''}`}
+          hint={`After OT reconciliation · bio\u00A0OT\u00A0${hours(cards.bioOtMinutes)}${cards.otReconciled ? ` · ${cards.otReconciled} approved` : ''}`}
         />
         <StatCard label="Finalized Today" value={cards.finalized} tone="green" hint="Locked records" />
       </div>

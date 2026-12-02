@@ -90,15 +90,6 @@ export function seedBase(log: (msg: string) => void = () => {}) {
       run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', key, value);
     }
 
-    for (const t of BUILTIN_IMPORT_TEMPLATES) {
-      run(
-        'INSERT INTO import_templates (name, kind, mapping_json) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING',
-        t.name,
-        t.kind,
-        JSON.stringify(t.mapping),
-      );
-    }
-
     for (const c of SEED_ATTENDANCE_CODES) {
       run(
         `INSERT OR IGNORE INTO attendance_codes (code, name, category, is_present, is_paid, paid_factor, color, sort_order)
@@ -114,14 +105,22 @@ export function seedBase(log: (msg: string) => void = () => {}) {
       );
     }
 
+    // Entitlements are annual defaults in days; HR edits them on the Leave
+    // Management screen. 0 (LWP) means the type is not balance-tracked.
     for (const lt of [
-      { code: 'CL', name: 'Casual Leave', paid: 1 },
-      { code: 'SL', name: 'Sick Leave', paid: 1 },
-      { code: 'AL', name: 'Annual Leave', paid: 1 },
-      { code: 'ML', name: 'Maternity Leave', paid: 1 },
-      { code: 'LWP', name: 'Leave Without Pay', paid: 0 },
+      { code: 'CL', name: 'Casual Leave', paid: 1, entitlement: 12 },
+      { code: 'SL', name: 'Sick Leave', paid: 1, entitlement: 12 },
+      { code: 'AL', name: 'Annual Leave', paid: 1, entitlement: 30 },
+      { code: 'ML', name: 'Maternity Leave', paid: 1, entitlement: 98 },
+      { code: 'LWP', name: 'Leave Without Pay', paid: 0, entitlement: 0 },
     ]) {
-      run('INSERT OR IGNORE INTO leave_types (code, name, is_paid) VALUES (?, ?, ?)', lt.code, lt.name, lt.paid);
+      run(
+        'INSERT OR IGNORE INTO leave_types (code, name, is_paid, entitlement_days) VALUES (?, ?, ?, ?)',
+        lt.code,
+        lt.name,
+        lt.paid,
+        lt.entitlement,
+      );
     }
 
     if (!get('SELECT id FROM branches LIMIT 1')) {

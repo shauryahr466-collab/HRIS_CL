@@ -21,6 +21,12 @@ const STATUS_FILTERS = [
   { value: 'rejected', label: 'Rejected' },
 ];
 
+/** Minutes from an h:mm entry such as "2:30"; null when the text is not h:mm. */
+function toMinutes(text: string): number | null {
+  const m = /^(\d{1,3}):([0-5]\d)$/.exec(text.trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
 function statusBadge(status: string) {
   const map: Record<string, { label: string; tone: string }> = {
     pending: { label: 'Pending', tone: 'amber' },
@@ -45,8 +51,8 @@ export default function OvertimeReconciliation() {
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<any>(null);
-  const [supervisorOt, setSupervisorOt] = useState('0');
-  const [gatePass, setGatePass] = useState('0');
+  const [supervisorOt, setSupervisorOt] = useState('0:00');
+  const [gatePass, setGatePass] = useState('0:00');
   const [remarks, setRemarks] = useState('');
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState<DecisionState | null>(null);
@@ -81,8 +87,8 @@ export default function OvertimeReconciliation() {
 
   const preview = useMemo(() => {
     const bio = Number(detail?.bio_ot_minutes ?? 0);
-    const supervisor = Math.max(0, Math.round(Number(supervisorOt) || 0));
-    const gate = Math.max(0, Math.round(Number(gatePass) || 0));
+    const supervisor = Math.max(0, toMinutes(supervisorOt) ?? 0);
+    const gate = Math.max(0, toMinutes(gatePass) ?? 0);
     const compared = Math.min(bio, supervisor);
     const deduction = Math.min(gate, compared);
     const final = Math.max(0, compared - deduction);
@@ -97,21 +103,33 @@ export default function OvertimeReconciliation() {
 
   function openDetail(row: any) {
     setDetail(row);
-    setSupervisorOt(String(row.supervisor_ot_minutes ?? 0));
-    setGatePass(String(row.gate_pass_minutes ?? 0));
+    setSupervisorOt(hours(row.supervisor_ot_minutes ?? 0));
+    setGatePass(hours(row.gate_pass_minutes ?? 0));
     setRemarks(row.remarks ?? '');
   }
 
   async function save() {
     if (!detail) return;
+    if (toMinutes(supervisorOt) === null) {
+      toast.error('Supervisor OT must be in h:mm form, for example 2:30');
+      return;
+    }
+    if (toMinutes(gatePass) === null) {
+      toast.error('Gate pass must be in h:mm form, for example 0:45');
+      return;
+    }
+    if (!remarks.trim()) {
+      toast.error('Remarks are required');
+      return;
+    }
     setBusy(true);
     try {
       await api.put('/overtime/recon', {
         employeeId: detail.employee_id,
         workDate: detail.work_date,
-        supervisorOtMinutes: Number(supervisorOt) || 0,
-        gatePassMinutes: Number(gatePass) || 0,
-        remarks,
+        supervisorOtMinutes: supervisorOt.trim(),
+        gatePassMinutes: gatePass.trim(),
+        remarks: remarks.trim(),
       });
       toast.success('Overtime comparison saved and sent for approval');
       setDetail(null);
@@ -125,9 +143,13 @@ export default function OvertimeReconciliation() {
 
   async function submitDecision() {
     if (!decision) return;
+    if (!decisionRemarks.trim()) {
+      toast.error('Remarks are required');
+      return;
+    }
     setBusy(true);
     try {
-      const body: Record<string, any> = { remarks: decisionRemarks };
+      const body: Record<string, any> = { remarks: decisionRemarks.trim() };
       if (decision.items?.length) body.items = decision.items;
       else Object.assign(body, { from, to, departmentId, search: debounced });
       const res = await api.post<any>(`/overtime/recon/${decision.action}`, body);
@@ -334,30 +356,36 @@ export default function OvertimeReconciliation() {
             ) : null}
 
             <div className="grid grid-4">
-              <StatCard label="Bio OT (from punches)" value={hours(detail.bio_ot_minutes)} hint={`${detail.bio_ot_minutes} minutes`} tone="blue" />
+              <StatCard label="Bio OT (from punches)" value={hours(detail.bio_ot_minutes)} hint="biometric OT" tone="blue" />
               <StatCard label="Compared (lower)" value={hours(preview.compared)} hint="min(bio, supervisor)" tone="indigo" />
               <StatCard label="Final Eligible OT" value={hours(preview.final)} hint={`after ${hours(preview.deduction)} gate pass`} tone="teal" />
               <StatCard label="HR Saving" value={hours(preview.saving)} hint={`supervisor cut ${hours(preview.supervisorCut)}`} tone="green" />
             </div>
 
             <div className="form-grid">
-              <Field label="Supervisor OT (minutes)" hint="The supervisor's claimed overtime for this day.">
+              <Field
+                label="Supervisor OT (h:mm)"
+                hint="The supervisor's claimed overtime for this day, for example 2:30."
+                required
+                error={supervisorOt.trim() && toMinutes(supervisorOt) === null ? 'Use h:mm, for example 2:30' : undefined}
+              >
                 <Input
-                  type="number"
-                  min={0}
-                  max={1440}
-                  step={1}
+                  inputMode="numeric"
+                  placeholder="2:30"
                   value={supervisorOt}
                   onChange={(e) => setSupervisorOt(e.target.value)}
                   disabled={detail.status === 'approved'}
                 />
               </Field>
-              <Field label="Gate Pass (minutes)" hint="Time on gate pass/official errand; deducted after the lower OT is chosen.">
+              <Field
+                label="Gate Pass (h:mm)"
+                hint="Time on gate pass/official errand; deducted after the lower OT is chosen."
+                required
+                error={gatePass.trim() && toMinutes(gatePass) === null ? 'Use h:mm, for example 0:45' : undefined}
+              >
                 <Input
-                  type="number"
-                  min={0}
-                  max={1440}
-                  step={1}
+                  inputMode="numeric"
+                  placeholder="0:45"
                   value={gatePass}
                   onChange={(e) => setGatePass(e.target.value)}
                   disabled={detail.status === 'approved'}
@@ -365,7 +393,12 @@ export default function OvertimeReconciliation() {
               </Field>
             </div>
 
-            <Field label="Remarks" hint="Optional note for supervisor or approver.">
+            <Field
+              label="Remarks"
+              hint="Required — why the supervisor figure or gate pass differs from biometric OT."
+              required
+              error={detail.status !== 'approved' && !remarks.trim() ? 'A remark is required before saving' : undefined}
+            >
               <TextArea rows={2} maxLength={400} value={remarks} onChange={(e) => setRemarks(e.target.value)} disabled={detail.status === 'approved'} />
             </Field>
 
@@ -400,7 +433,12 @@ export default function OvertimeReconciliation() {
           <div className="small muted">
             Final OT for this filter is {hours(summary.finalOtMinutes)} and HR saving is {hours(summary.hrSavingMinutes)}. Approval locks each row.
           </div>
-          <Field label="Remarks" hint={decision?.action === 'reopen' ? 'Why is this being reopened?' : 'Optional approval or rejection note.'}>
+          <Field
+            label="Remarks"
+            hint={decision?.action === 'reopen' ? 'Required — why is this being reopened?' : 'Required — the approval or rejection note saved on every row.'}
+            required
+            error={!decisionRemarks.trim() ? 'A remark is required for this decision' : undefined}
+          >
             <TextArea rows={2} maxLength={400} value={decisionRemarks} onChange={(e) => setDecisionRemarks(e.target.value)} />
           </Field>
         </div>

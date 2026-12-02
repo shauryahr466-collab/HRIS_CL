@@ -4,6 +4,7 @@ import { requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, notFound, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
 import { attendanceCodes, processAttendance } from '../services/attendance';
+import { attendanceCalendar } from '../services/attendanceCalendar';
 import { adjustmentsFor, approveAttendance, correctAttendance, listRecon, reopenAttendance } from '../services/recon';
 import { employeeScope } from '../lib/scope';
 import { remapPunches, unmatchedDeviceUsers } from '../services/punches';
@@ -15,6 +16,30 @@ const router = Router();
 
 router.get('/attendance/codes', ah((_req, res) => {
   res.json({ rows: attendanceCodes() });
+}));
+
+// Employee attendance calendar: BS month by default with AD dates alongside.
+router.get('/attendance/calendar', requirePermission('muster', 'view'), ah((req, res) => {
+  const calendar = String(req.query.calendar ?? 'bs').toLowerCase() === 'ad' ? 'ad' : 'bs';
+  res.json(
+    attendanceCalendar(
+      {
+        employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+        employeeIds: req.query.employeeIds
+          ? String(req.query.employeeIds)
+              .split(',')
+              .map((id) => Number(id.trim()))
+              .filter((id) => Number.isInteger(id) && id > 0)
+          : undefined,
+        calendar,
+        year: req.query.year ? Number(req.query.year) : undefined,
+        month: req.query.month ? Number(req.query.month) : undefined,
+        bsYear: req.query.bsYear ? Number(req.query.bsYear) : undefined,
+        bsMonth: req.query.bsMonth ? Number(req.query.bsMonth) : undefined,
+      },
+      req.user,
+    ),
+  );
 }));
 
 // ------------------------------------------------------------------ dashboard

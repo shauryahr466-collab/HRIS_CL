@@ -4,7 +4,7 @@ import { requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, notFound, optStr, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
 import { adapterFor } from '../devices';
-import { syncDevice, deviceStatusView, isSyncing } from '../services/sync';
+import { syncDevice, deviceStatusView, enableBlockedReason, isSyncing } from '../services/sync';
 import type { DeviceRow } from '../devices/types';
 
 const router = Router();
@@ -22,7 +22,7 @@ function validate(body: any, id?: number) {
   if (protocol === 'pull' && !ip) throw badRequest('IP address is required for a pull-mode device');
   const port = Number(body?.port) || 4370;
   if (port < 1 || port > 65535) throw badRequest('Invalid communication port');
-  return {
+  const device = {
     name,
     serial,
     ip,
@@ -31,11 +31,26 @@ function validate(body: any, id?: number) {
     commKey: str(body?.commKey, 40) || '0',
     location: optStr(body?.location, 120),
     model: optStr(body?.model, 80),
+    firmwareVersion: optStr(body?.firmwareVersion, 80),
+    pushVersion: optStr(body?.pushVersion, 80),
+    protocolConfirmed:
+      body?.protocolConfirmed === true || body?.protocolConfirmed === 1 || body?.protocolConfirmed === '1' ? 1 : 0,
     branchId: body?.branchId ? Number(body.branchId) : null,
     syncInterval: Math.max(1, Math.min(1440, Number(body?.syncIntervalMinutes) || 5)),
     overlap: Math.max(0, Math.min(1440, Number(body?.overlapMinutes ?? 120))),
     isEnabled: body?.isEnabled === false || body?.isEnabled === 0 ? 0 : 1,
   };
+  if (device.isEnabled) {
+    const blocked = enableBlockedReason({
+      protocol: device.protocol,
+      model: device.model,
+      firmware_version: device.firmwareVersion,
+      push_version: device.pushVersion,
+      protocol_confirmed: device.protocolConfirmed,
+    });
+    if (blocked) throw badRequest(blocked);
+  }
+  return device;
 }
 
 router.get('/devices', requirePermission('devices', 'view'), ah((_req, res) => {
@@ -62,9 +77,11 @@ router.get('/devices/:id', requirePermission('devices', 'view'), ah((req, res) =
 router.post('/devices', requirePermission('devices', 'create'), ah((req, res) => {
   const v = validate(req.body);
   const result = run(
-    `INSERT INTO devices (name, serial_number, ip, port, comm_key, location, model, protocol, branch_id, sync_interval_minutes, overlap_minutes, is_enabled)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO devices (name, serial_number, ip, port, comm_key, location, model, protocol, branch_id, sync_interval_minutes, overlap_minutes, is_enabled,
+                          firmware_version, push_version, protocol_confirmed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     v.name, v.serial, v.ip, v.port, v.commKey, v.location, v.model, v.protocol, v.branchId, v.syncInterval, v.overlap, v.isEnabled,
+    v.firmwareVersion, v.pushVersion, v.protocolConfirmed,
   );
   audit(req, { module: 'devices', action: 'create', recordType: 'device', recordId: result.lastInsertRowid, after: v });
   res.status(201).json({ id: result.lastInsertRowid });
@@ -74,11 +91,24 @@ router.put('/devices/:id', requirePermission('devices', 'edit'), ah((req, res) =
   const id = Number(req.params.id);
   const before = get<any>('SELECT * FROM devices WHERE id = ?', id);
   if (!before) throw notFound('Device not found');
-  const v = validate({ ...before, ...req.body, name: req.body?.name ?? before.name, serialNumber: req.body?.serialNumber ?? before.serial_number }, id);
+  const v = validate(
+    {
+      ...before,
+      ...req.body,
+      name: req.body?.name ?? before.name,
+      serialNumber: req.body?.serialNumber ?? before.serial_number,
+      firmwareVersion: req.body?.firmwareVersion ?? before.firmware_version,
+      pushVersion: req.body?.pushVersion ?? before.push_version,
+      protocolConfirmed: req.body?.protocolConfirmed ?? !!before.protocol_confirmed,
+    },
+    id,
+  );
   run(
     `UPDATE devices SET name=?, serial_number=?, ip=?, port=?, comm_key=?, location=?, model=?, protocol=?, branch_id=?,
-       sync_interval_minutes=?, overlap_minutes=?, is_enabled=?, updated_at=datetime('now') WHERE id=?`,
-    v.name, v.serial, v.ip, v.port, v.commKey, v.location, v.model, v.protocol, v.branchId, v.syncInterval, v.overlap, v.isEnabled, id,
+       sync_interval_minutes=?, overlap_minutes=?, is_enabled=?, firmware_version=?, push_version=?, protocol_confirmed=?,
+       updated_at=datetime('now') WHERE id=?`,
+    v.name, v.serial, v.ip, v.port, v.commKey, v.location, v.model, v.protocol, v.branchId, v.syncInterval, v.overlap, v.isEnabled,
+    v.firmwareVersion, v.pushVersion, v.protocolConfirmed, id,
   );
   audit(req, { module: 'devices', action: 'edit', recordType: 'device', recordId: id, before, after: v });
   res.json({ ok: true });
