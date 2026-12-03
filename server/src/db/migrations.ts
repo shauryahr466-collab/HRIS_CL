@@ -721,4 +721,28 @@ UPDATE shifts
  WHERE grace_late_min = 15 AND grace_early_min = 0;
 `,
   },
+  {
+    id: 10,
+    name: 'employee_documents',
+    sql: `
+-- Documents attached to an employee profile (joining letter, contract, ID
+-- proof, certificates). Only the metadata lives in SQLite; the file itself is
+-- written to <DATA_DIR>/uploads/employee-docs under a generated name, so the
+-- client never controls a path. The original name is kept for download.
+CREATE TABLE employee_documents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  category TEXT,
+  file_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL UNIQUE,
+  mime_type TEXT,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX ix_employee_documents_employee ON employee_documents(employee_id);
+`,
+  },
 ];

@@ -284,8 +284,8 @@ function Shell() {
               <button className="user-chip" onClick={() => setProfileOpen((v) => !v)}>
                 <span className="user-avatar">{initials || 'U'}</span>
                 <span style={{ textAlign: 'left' }}>
-                  <span style={{ display: 'block', fontWeight: 600, lineHeight: 1.1 }}>{user.fullName}</span>
-                  <span className="muted" style={{ fontSize: 10.5 }}>
+                  <span style={{ display: 'block', fontWeight: 700, lineHeight: 1.1 }}>{user.fullName}</span>
+                  <span className="muted" style={{ fontSize: 11 }}>
                     {user.roleName}
                   </span>
                 </span>

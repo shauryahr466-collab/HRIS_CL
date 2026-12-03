@@ -198,7 +198,7 @@ export default function OvertimeReconciliation() {
       header: 'Supervisor OT',
       align: 'right',
       render: (r) => (
-        <span title={`${r.supervisor_ot_minutes} minutes`} style={r.supervisor_ot_minutes < r.bio_ot_minutes ? { color: '#b45309', fontWeight: 600 } : undefined}>
+        <span title={`${r.supervisor_ot_minutes} minutes`} style={r.supervisor_ot_minutes < r.bio_ot_minutes ? { color: '#b45309', fontWeight: 700 } : undefined}>
           {hours(r.supervisor_ot_minutes)}
         </span>
       ),

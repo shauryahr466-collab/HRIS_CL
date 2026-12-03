@@ -240,7 +240,7 @@ export const REPORTS: ReportDefinition[] = [
       const { from, to } = dateRange(ctx);
       const rows = all<any>(
         `SELECT l.id, l.from_date, l.to_date, l.days, l.status, l.reason, l.created_at, l.approved_at,
-                e.emp_code, e.name, d.name AS department, lt.name AS leave_type,
+                e.emp_code, e.name, e.designation, d.name AS department, lt.name AS leave_type,
                 ru.full_name AS requested_by, au.full_name AS approved_by
            FROM leaves l
            JOIN employees e ON e.id = l.employee_id
@@ -257,6 +257,7 @@ export const REPORTS: ReportDefinition[] = [
         columns: [
           { key: 'empCode', header: 'Employee Code' },
           { key: 'employeeName', header: 'Employee Name', width: 24 },
+          { key: 'designation', header: 'Designation' },
           { key: 'department', header: 'Department' },
           { key: 'leaveType', header: 'Leave Type' },
           { key: 'fromDate', header: 'From (AD)' },
@@ -275,6 +276,7 @@ export const REPORTS: ReportDefinition[] = [
         rows: rows.map((r) => ({
           empCode: r.emp_code,
           employeeName: r.name,
+          designation: r.designation ?? '',
           department: r.department ?? '',
           leaveType: r.leave_type ?? '',
           fromDate: r.from_date,
@@ -434,7 +436,7 @@ export const REPORTS: ReportDefinition[] = [
     run(ctx) {
       const { from, to } = dateRange(ctx);
       const rows = all<any>(
-        `SELECT f.work_date, e.emp_code, e.name, d.name AS department, f.in_time, f.out_time, f.status, f.reason,
+        `SELECT f.work_date, e.emp_code, e.name, e.designation, d.name AS department, f.in_time, f.out_time, f.status, f.reason,
                 f.requested_at, f.decided_at, ru.full_name AS requested_by, du.full_name AS decided_by
            FROM force_attendance f
            JOIN employees e ON e.id=f.employee_id
@@ -448,9 +450,11 @@ export const REPORTS: ReportDefinition[] = [
       );
       return {
         columns: [
-          { key: 'workDate', header: 'Date' },
+          { key: 'workDate', header: 'Date (AD)' },
+          { key: 'workDateBs', header: 'Date (BS)' },
           { key: 'empCode', header: 'Employee Code' },
           { key: 'employeeName', header: 'Employee Name' },
+          { key: 'designation', header: 'Designation' },
           { key: 'department', header: 'Department' },
           { key: 'inTime', header: 'IN' },
           { key: 'outTime', header: 'OUT' },
@@ -463,8 +467,10 @@ export const REPORTS: ReportDefinition[] = [
         ],
         rows: rows.map((r) => ({
           workDate: r.work_date,
+          workDateBs: adToBs(r.work_date),
           empCode: r.emp_code,
           employeeName: r.name,
+          designation: r.designation ?? '',
           department: r.department ?? '',
           inTime: r.in_time ?? '',
           outTime: r.out_time ?? '',
@@ -508,7 +514,7 @@ export const REPORTS: ReportDefinition[] = [
       const { from, to } = dateRange(ctx);
       const w = attWhere(ctx);
       const rows = all<any>(
-        `SELECT e.emp_code, e.name, d.name AS department, s.name AS shift,
+        `SELECT e.emp_code, e.name, e.designation, d.name AS department, s.name AS shift,
                 SUM(CASE WHEN c.is_present=1 THEN 1 ELSE 0 END) AS present,
                 SUM(CASE WHEN a.status_code='A' THEN 1 ELSE 0 END) AS absent,
                 SUM(CASE WHEN a.status_code='WO' THEN 1 ELSE 0 END) AS weekly_off,
@@ -536,6 +542,7 @@ export const REPORTS: ReportDefinition[] = [
         columns: [
           { key: 'empCode', header: 'Employee Code' },
           { key: 'employeeName', header: 'Employee Name' },
+          { key: 'designation', header: 'Designation' },
           { key: 'department', header: 'Department' },
           { key: 'shift', header: 'Shift' },
           { key: 'present', header: 'Present' },
@@ -553,6 +560,7 @@ export const REPORTS: ReportDefinition[] = [
         rows: rows.map((r) => ({
           empCode: r.emp_code,
           employeeName: r.name,
+          designation: r.designation ?? '',
           department: r.department ?? '',
           shift: r.shift ?? '',
           present: r.present,
@@ -619,7 +627,7 @@ export const REPORTS: ReportDefinition[] = [
     run(ctx) {
       const w = attWhere(ctx);
       const rows = all<any>(
-        `SELECT e.emp_code, e.name, d.name AS department, s.name AS shift,
+        `SELECT e.emp_code, e.name, e.designation, d.name AS department, s.name AS shift,
                 COUNT(*) AS ot_days, COALESCE(SUM(COALESCE(otr.final_ot_minutes, a.ot_minutes)),0) AS ot_minutes
            FROM attendance_daily a JOIN employees e ON e.id=a.employee_id
            LEFT JOIN departments d ON d.id=e.department_id
@@ -633,12 +641,21 @@ export const REPORTS: ReportDefinition[] = [
         columns: [
           { key: 'empCode', header: 'Employee Code' },
           { key: 'employeeName', header: 'Employee Name' },
+          { key: 'designation', header: 'Designation' },
           { key: 'department', header: 'Department' },
           { key: 'shift', header: 'Shift' },
           { key: 'otDays', header: 'OT Days' },
           { key: 'ot', header: 'Total Final OT Hours' },
         ],
-        rows: rows.map((r) => ({ ...r, ot: hoursLabel(r.ot_minutes) })),
+        rows: rows.map((r) => ({
+          empCode: r.emp_code,
+          employeeName: r.name,
+          designation: r.designation ?? '',
+          department: r.department ?? '',
+          shift: r.shift ?? '',
+          otDays: r.ot_days,
+          ot: hoursLabel(r.ot_minutes),
+        })),
         totals: { empCode: `${rows.length} employee(s)`, otDays: sumBy(rows, 'ot_days'), ot: hoursLabel(sumBy(rows, 'ot_minutes')) },
       };
     },
@@ -672,7 +689,7 @@ export const REPORTS: ReportDefinition[] = [
       const dbRows = all<any>(
         `SELECT o.work_date, o.bio_ot_minutes, o.supervisor_ot_minutes, o.gate_pass_minutes,
                 o.final_ot_minutes, o.saving_minutes, o.status, o.remarks, o.approval_remarks,
-                o.approved_at, e.emp_code, e.name, d.name AS department, s.name AS shift,
+                o.approved_at, e.emp_code, e.name, e.designation, d.name AS department, s.name AS shift,
                 ua.full_name AS approved_by
            FROM overtime_recon o
            JOIN employees e ON e.id = o.employee_id
@@ -697,6 +714,7 @@ export const REPORTS: ReportDefinition[] = [
           bsDate: adToBs(r.work_date),
           empCode: r.emp_code,
           employeeName: r.name,
+          designation: r.designation ?? '',
           department: r.department ?? '',
           shift: r.shift ?? '',
           bioOtMinutes: bio,
@@ -720,6 +738,7 @@ export const REPORTS: ReportDefinition[] = [
           { key: 'bsDate', header: 'Date (BS)' },
           { key: 'empCode', header: 'Employee Code' },
           { key: 'employeeName', header: 'Employee Name', width: 24 },
+          { key: 'designation', header: 'Designation' },
           { key: 'department', header: 'Department' },
           { key: 'shift', header: 'Shift' },
           { key: 'bioOt', header: 'Bio OT' },
@@ -779,6 +798,7 @@ export const REPORTS: ReportDefinition[] = [
       return {
         columns: [
           { key: 'startedAt', header: 'Started' },
+          { key: 'startedBs', header: 'Started (BS)' },
           { key: 'device', header: 'Device' },
           { key: 'serial', header: 'Serial' },
           { key: 'protocol', header: 'Mode' },
@@ -792,6 +812,7 @@ export const REPORTS: ReportDefinition[] = [
         ],
         rows: rows.map((r) => ({
           startedAt: formatNepalDateTime(r.started_at),
+          startedBs: adToBs(nepalDateISO(r.started_at)),
           device: r.device,
           serial: r.serial_number,
           protocol: r.protocol,
@@ -821,6 +842,7 @@ export const REPORTS: ReportDefinition[] = [
       return {
         columns: [
           { key: 'createdAt', header: 'Date' },
+          { key: 'createdBs', header: 'Date (BS)' },
           { key: 'kind', header: 'Type' },
           { key: 'fileName', header: 'File', width: 26 },
           { key: 'rows', header: 'Rows' },
@@ -833,6 +855,7 @@ export const REPORTS: ReportDefinition[] = [
         ],
         rows: rows.map((r) => ({
           createdAt: formatNepalDateTime(r.created_at),
+          createdBs: adToBs(nepalDateISO(r.created_at)),
           kind: r.kind,
           fileName: r.file_name,
           rows: r.total_rows,
@@ -854,7 +877,7 @@ export const REPORTS: ReportDefinition[] = [
     run(ctx) {
       const { from, to } = dateRange(ctx);
       const rows = all<any>(
-        `SELECT adj.created_at, adj.work_date, e.emp_code, e.name, adj.field, adj.old_value, adj.new_value, adj.reason, adj.username
+        `SELECT adj.created_at, adj.work_date, e.emp_code, e.name, e.designation, adj.field, adj.old_value, adj.new_value, adj.reason, adj.username
            FROM attendance_adjustments adj JOIN employees e ON e.id=adj.employee_id
           WHERE adj.work_date >= ? AND adj.work_date <= ?
           ORDER BY adj.id DESC LIMIT 5000`,
@@ -864,9 +887,11 @@ export const REPORTS: ReportDefinition[] = [
       return {
         columns: [
           { key: 'createdAt', header: 'Changed At' },
-          { key: 'workDate', header: 'Attendance Date' },
+          { key: 'workDate', header: 'Attendance Date (AD)' },
+          { key: 'workDateBs', header: 'Attendance Date (BS)' },
           { key: 'empCode', header: 'Employee Code' },
           { key: 'employeeName', header: 'Employee Name' },
+          { key: 'designation', header: 'Designation' },
           { key: 'field', header: 'Field' },
           { key: 'oldValue', header: 'Old Value' },
           { key: 'newValue', header: 'New Value' },
@@ -876,8 +901,10 @@ export const REPORTS: ReportDefinition[] = [
         rows: rows.map((r) => ({
           createdAt: formatNepalDateTime(r.created_at),
           workDate: r.work_date,
+          workDateBs: adToBs(r.work_date),
           empCode: r.emp_code,
           employeeName: r.name,
+          designation: r.designation ?? '',
           field: r.field,
           oldValue: r.old_value ?? '',
           newValue: r.new_value ?? '',
@@ -904,6 +931,7 @@ export const REPORTS: ReportDefinition[] = [
       return {
         columns: [
           { key: 'createdAt', header: 'Date/Time' },
+          { key: 'createdBs', header: 'Date (BS)' },
           { key: 'username', header: 'User' },
           { key: 'module', header: 'Module' },
           { key: 'action', header: 'Action' },
@@ -914,6 +942,7 @@ export const REPORTS: ReportDefinition[] = [
         ],
         rows: rows.map((r) => ({
           createdAt: formatNepalDateTime(r.created_at),
+          createdBs: adToBs(nepalDateISO(r.created_at)),
           username: r.username ?? '',
           module: r.module,
           action: r.action,

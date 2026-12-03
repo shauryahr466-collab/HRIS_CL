@@ -1,4 +1,9 @@
 import { Router } from 'express';
+import multer from 'multer';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { UPLOAD_DIR } from '../config';
 import { all, get, run, tx } from '../db';
 import { requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, notFound, optStr, paging, str } from '../lib/http';
@@ -296,6 +301,78 @@ router.delete('/employees/:id', requirePermission('employees', 'delete'), ah((re
   }
   run('DELETE FROM employees WHERE id = ?', id);
   audit(req, { module: 'employees', action: 'delete', recordType: 'employee', recordId: id, before: emp });
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------- employee documents
+// Attachments on the employee master. Files are written under
+// <DATA_DIR>/uploads/employee-docs with a generated name; the row keeps the
+// original file name and the metadata, and the client never supplies a path.
+const DOC_DIR = path.join(UPLOAD_DIR, 'employee-docs');
+const DOC_EXTENSIONS = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.csv']);
+const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+
+router.get('/employees/:id/documents', requirePermission('employees', 'view'), ah((req, res) => {
+  const id = Number(req.params.id);
+  if (!get('SELECT id FROM employees WHERE id = ?', id)) throw notFound('Employee not found');
+  res.json({
+    rows: all(
+      `SELECT d.id, d.title, d.category, d.file_name, d.mime_type, d.size_bytes, d.created_at,
+              u.full_name AS uploaded_by
+         FROM employee_documents d LEFT JOIN users u ON u.id = d.uploaded_by
+        WHERE d.employee_id = ? ORDER BY d.id DESC`,
+      id,
+    ),
+  });
+}));
+
+router.post('/employees/:id/documents', requirePermission('employees', 'edit'), docUpload.single('file'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const emp = get<any>('SELECT id, emp_code, name FROM employees WHERE id = ?', id);
+  if (!emp) throw notFound('Employee not found');
+  if (!req.file) throw badRequest('Choose a file to upload');
+  const ext = path.extname(req.file.originalname || '').toLowerCase();
+  if (!DOC_EXTENSIONS.has(ext)) throw badRequest(`Unsupported file type "${ext || 'unknown'}"`);
+  const storedName = `${randomUUID()}${ext}`;
+  fs.mkdirSync(DOC_DIR, { recursive: true });
+  fs.writeFileSync(path.join(DOC_DIR, storedName), req.file.buffer);
+  const result = run(
+    `INSERT INTO employee_documents (employee_id, title, category, file_name, stored_name, mime_type, size_bytes, uploaded_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    optStr(req.body?.title, 160) || req.file.originalname,
+    optStr(req.body?.category, 40),
+    str(req.file.originalname, 255) || `document${ext}`,
+    storedName,
+    req.file.mimetype || null,
+    req.file.size,
+    req.user!.id,
+  );
+  audit(req, {
+    module: 'employees',
+    action: 'upload_document',
+    recordType: 'employee_document',
+    recordId: result.lastInsertRowid,
+    after: { employee: emp.emp_code, file: req.file.originalname, bytes: req.file.size },
+  });
+  res.status(201).json({ id: result.lastInsertRowid });
+}));
+
+router.get('/documents/:id/download', requirePermission('employees', 'view'), ah((req, res) => {
+  const doc = get<any>('SELECT * FROM employee_documents WHERE id = ?', Number(req.params.id));
+  if (!doc) throw notFound('Document not found');
+  const full = path.join(DOC_DIR, doc.stored_name);
+  if (!fs.existsSync(full)) throw notFound('The stored file is missing from the uploads folder');
+  res.download(full, doc.file_name);
+}));
+
+router.delete('/documents/:id', requirePermission('employees', 'edit'), ah((req, res) => {
+  const doc = get<any>('SELECT * FROM employee_documents WHERE id = ?', Number(req.params.id));
+  if (!doc) throw notFound('Document not found');
+  const full = path.join(DOC_DIR, doc.stored_name);
+  if (fs.existsSync(full)) fs.unlinkSync(full);
+  run('DELETE FROM employee_documents WHERE id = ?', doc.id);
+  audit(req, { module: 'employees', action: 'delete_document', recordType: 'employee_document', recordId: doc.id, before: { employee_id: doc.employee_id, file: doc.file_name } });
   res.json({ ok: true });
 }));
 

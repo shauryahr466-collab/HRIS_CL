@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link } from 'react-router-dom';
 import { api, download, qs, hours } from '../api';
 import { useDebounced, useFetch } from '../hooks';
@@ -165,6 +165,11 @@ export default function Employees() {
   );
   const { data, loading, reload } = useFetch<any>(path);
   const detail = useFetch<any>(detailId ? `/employees/${detailId}` : null, [detailId]);
+  const docs = useFetch<any>(detailId ? `/employees/${detailId}/documents` : null, [detailId]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [docTitle, setDocTitle] = useState('');
+  const [docBusy, setDocBusy] = useState(false);
 
   useEffect(() => setPage(1), [debounced, departmentId, branchId, shiftId, status]);
 
@@ -261,6 +266,37 @@ export default function Employees() {
       toast.success('Employee deleted');
       setDetailId(null);
       reload();
+    } catch (err: any) {
+      toast.error(err?.message ?? 'Delete failed');
+    }
+  }
+
+  async function uploadDocument() {
+    if (!detailId || !docFile) return;
+    setDocBusy(true);
+    try {
+      const form = new FormData();
+      form.append('file', docFile);
+      if (docTitle.trim()) form.append('title', docTitle.trim());
+      await api.upload(`/employees/${detailId}/documents`, form);
+      toast.success('Document uploaded');
+      setDocFile(null);
+      setDocTitle('');
+      if (fileInput.current) fileInput.current.value = '';
+      docs.reload();
+    } catch (err: any) {
+      toast.error(err?.message ?? 'Upload failed');
+    } finally {
+      setDocBusy(false);
+    }
+  }
+
+  async function deleteDocument(doc: any) {
+    if (!window.confirm(`Delete "${doc.title}" (${doc.file_name})? The stored file is removed permanently.`)) return;
+    try {
+      await api.del(`/documents/${doc.id}`);
+      toast.success('Document deleted');
+      docs.reload();
     } catch (err: any) {
       toast.error(err?.message ?? 'Delete failed');
     }
@@ -476,6 +512,53 @@ export default function Employees() {
                         <td>{hours(a.ot_minutes)}</td>
                         <td>{a.late_minutes || 0}</td>
                         <td className="small muted">{a.remarks || ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <h3>Documents</h3>
+            {has('employees', 'edit') ? (
+              <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
+                <label className="field grow">
+                  <span className="field-label">Title (optional)</span>
+                  <Input value={docTitle} onChange={(e) => setDocTitle(e.target.value)} placeholder="e.g. Joining letter" />
+                </label>
+                <label className="field grow">
+                  <span className="field-label">File</span>
+                  <input
+                    ref={fileInput}
+                    className="input"
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv"
+                    onChange={(e) => setDocFile(e.target.files?.[0] ?? null)}
+                  />
+                  <span className="field-hint">PDF, image, Word, Excel or text · up to 15 MB</span>
+                </label>
+                <Button variant="primary" loading={docBusy} disabled={!docFile} onClick={uploadDocument}>Upload</Button>
+              </div>
+            ) : null}
+            {(docs.data?.rows ?? []).length === 0 ? (
+              <p className="muted small">No documents attached.</p>
+            ) : (
+              <div className="table-wrap" style={{ maxHeight: 220 }}>
+                <table className="data-table">
+                  <thead><tr><th>Title</th><th>File</th><th>Size</th><th>Uploaded</th><th>By</th><th></th></tr></thead>
+                  <tbody>
+                    {(docs.data?.rows ?? []).map((d: any) => (
+                      <tr key={d.id}>
+                        <td>{d.title}</td>
+                        <td className="small">{d.file_name}</td>
+                        <td>{Math.max(1, Math.round(Number(d.size_bytes) / 1024))} KB</td>
+                        <td className="small">{d.created_at?.slice(0, 10)}</td>
+                        <td className="small">{d.uploaded_by || '—'}</td>
+                        <td>
+                          <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                            <Button size="sm" onClick={() => download(`/documents/${d.id}/download`, d.file_name).catch((err) => toast.error(err?.message ?? 'Download failed'))}>Download</Button>
+                            {has('employees', 'edit') ? <Button size="sm" variant="ghost" onClick={() => deleteDocument(d)}>Delete</Button> : null}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
