@@ -13,6 +13,12 @@ router.get('/reports/catalog', requirePermission('reports', 'view'), ah((_req, r
   res.json({ reports: reportCatalog() });
 }));
 
+function toNumberArray(v: any): number[] {
+  if (v === undefined || v === null || v === '') return [];
+  const arr = Array.isArray(v) ? v : String(v).split(',');
+  return arr.map((x) => Number(x)).filter((n) => !isNaN(n));
+}
+
 function contextFrom(req: any): ReportContext {
   return {
     from: isDateString(req.query.from) ? String(req.query.from) : undefined,
@@ -22,9 +28,12 @@ function contextFrom(req: any): ReportContext {
     month: req.query.month ? Number(req.query.month) : undefined,
     bsYear: req.query.bsYear ? Number(req.query.bsYear) : undefined,
     bsMonth: req.query.bsMonth ? Number(req.query.bsMonth) : undefined,
-    departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
-    branchId: req.query.branchId ? Number(req.query.branchId) : undefined,
-    employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
+    departmentId: req.query.departmentId ? Number(Array.isArray(req.query.departmentId) ? req.query.departmentId[0] : req.query.departmentId) : undefined,
+    branchId: req.query.branchId ? Number(Array.isArray(req.query.branchId) ? req.query.branchId[0] : req.query.branchId) : undefined,
+    employeeId: req.query.employeeId ? Number(Array.isArray(req.query.employeeId) ? req.query.employeeId[0] : req.query.employeeId) : undefined,
+    departmentIds: toNumberArray(req.query.departmentId),
+    branchIds: toNumberArray(req.query.branchId),
+    employeeIds: toNumberArray(req.query.employeeId),
     status: req.query.status ? str(req.query.status, 4) : undefined,
     user: req.user,
     limit: req.query.limit ? Number(req.query.limit) : undefined,

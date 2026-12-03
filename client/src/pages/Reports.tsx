@@ -1,9 +1,62 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { download, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, DateField, Field, Input, Notice, PageHeader, Select, Spinner } from '../ui';
 import { BS_MONTHS, bsMonthName, currentBsYearMonth } from '../bs';
+
+function MultiSelect({ label, options, value, onChange }: { label: string; options: { id: number; label: string }[]; value: number[]; onChange: (v: number[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
+  const toggle = (id: number) => {
+    onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  };
+  return (
+    <div className="multi-select" ref={ref} style={{ position: 'relative', minWidth: 160 }}>
+      <button type="button" className="input" onClick={() => setOpen((o) => !o)} style={{ textAlign: 'left', width: '100%' }}>
+        {value.length === 0 ? `All ${label}` : `${value.length} selected`}
+      </button>
+      {open ? (
+        <div
+          className="multi-select-panel"
+          style={{
+            position: 'absolute',
+            top: '100%',
+            left: 0,
+            zIndex: 20,
+            background: '#fff',
+            border: '1px solid #cbd5e1',
+            borderRadius: 6,
+            maxHeight: 220,
+            overflowY: 'auto',
+            minWidth: 200,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
+            padding: 6,
+          }}
+        >
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', cursor: 'pointer', fontWeight: 600 }}>
+            <input type="checkbox" checked={value.length === 0} onChange={() => onChange([])} />
+            <span>All</span>
+          </label>
+          {options.map((o) => (
+            <label key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 6px', cursor: 'pointer' }}>
+              <input type="checkbox" checked={value.includes(o.id)} onChange={() => toggle(o.id)} />
+              <span>{o.label}</span>
+            </label>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export default function Reports() {
   const { has } = useAuth();
@@ -18,9 +71,9 @@ export default function Reports() {
   const [month, setMonth] = useState(Number(initialDate.slice(5, 7)));
   const [calendar, setCalendar] = useState<'ad' | 'bs'>('ad');
   const [bsPeriod, setBsPeriod] = useState(() => currentBsYearMonth());
-  const [departmentId, setDepartmentId] = useState('');
-  const [branchId, setBranchId] = useState('');
-  const [employeeId, setEmployeeId] = useState('');
+  const [departmentIds, setDepartmentIds] = useState<number[]>([]);
+  const [branchIds, setBranchIds] = useState<number[]>([]);
+  const [employeeIds, setEmployeeIds] = useState<number[]>([]);
 
   const def = (catalog.data?.reports ?? []).find((r: any) => r.id === selected);
   const needsMonth = !!def?.needsMonth;
@@ -35,11 +88,11 @@ export default function Reports() {
       month: needsMonth && !bsMode ? month : '',
       bsYear: bsMode ? bsPeriod.year : '',
       bsMonth: bsMode ? bsPeriod.month : '',
-      departmentId,
-      branchId,
-      employeeId,
+      departmentId: departmentIds,
+      branchId: branchIds,
+      employeeId: employeeIds,
     }),
-    [needsMonth, bsMode, date, from, to, year, month, bsPeriod, departmentId, branchId, employeeId],
+    [needsMonth, bsMode, date, from, to, year, month, bsPeriod, departmentIds, branchIds, employeeIds],
   );
   const path = `/reports/${selected}${qs(query)}`;
   const { data, loading, error } = useFetch<any>(path, [path]);
@@ -145,22 +198,28 @@ export default function Reports() {
                 </>
               )}
               <Field label="Department">
-                <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
-                  <option value="">All</option>
-                  {(meta.data?.departments ?? []).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </Select>
+                <MultiSelect
+                  label="departments"
+                  options={(meta.data?.departments ?? []).map((d: any) => ({ id: d.id, label: d.name }))}
+                  value={departmentIds}
+                  onChange={setDepartmentIds}
+                />
               </Field>
               <Field label="Branch">
-                <Select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-                  <option value="">All</option>
-                  {(meta.data?.branches ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </Select>
+                <MultiSelect
+                  label="branches"
+                  options={(meta.data?.branches ?? []).map((b: any) => ({ id: b.id, label: b.name }))}
+                  value={branchIds}
+                  onChange={setBranchIds}
+                />
               </Field>
               <Field label="Employee">
-                <Select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
-                  <option value="">All</option>
-                  {(meta.data?.supervisors ?? []).map((e: any) => <option key={e.id} value={e.id}>{e.emp_code} · {e.name}</option>)}
-                </Select>
+                <MultiSelect
+                  label="employees"
+                  options={(meta.data?.supervisors ?? []).map((e: any) => ({ id: e.id, label: `${e.emp_code} · ${e.name}` }))}
+                  value={employeeIds}
+                  onChange={setEmployeeIds}
+                />
               </Field>
             </div>
           </Card>

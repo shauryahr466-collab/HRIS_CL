@@ -16,6 +16,9 @@ export interface ReportContext {
   departmentId?: number;
   branchId?: number;
   employeeId?: number;
+  departmentIds?: number[];
+  branchIds?: number[];
+  employeeIds?: number[];
   status?: string;
   user?: AuthUser;
   limit?: number;
@@ -47,17 +50,20 @@ function attWhere(ctx: ReportContext, alias = 'a', empAlias = 'e'): { sql: strin
   const { from, to } = dateRange(ctx);
   const where = [`${alias}.work_date >= ?`, `${alias}.work_date <= ?`];
   const params: Array<string | number> = [from, to];
-  if (ctx.departmentId) {
-    where.push(`${empAlias}.department_id = ?`);
-    params.push(ctx.departmentId);
+  const deptIds = ctx.departmentIds && ctx.departmentIds.length ? ctx.departmentIds : (ctx.departmentId ? [ctx.departmentId] : []);
+  if (deptIds.length) {
+    where.push(`${empAlias}.department_id IN (${deptIds.map(() => '?').join(',')})`);
+    params.push(...deptIds);
   }
-  if (ctx.branchId) {
-    where.push(`${empAlias}.branch_id = ?`);
-    params.push(ctx.branchId);
+  const branchIds = ctx.branchIds && ctx.branchIds.length ? ctx.branchIds : (ctx.branchId ? [ctx.branchId] : []);
+  if (branchIds.length) {
+    where.push(`${empAlias}.branch_id IN (${branchIds.map(() => '?').join(',')})`);
+    params.push(...branchIds);
   }
-  if (ctx.employeeId) {
-    where.push(`${alias}.employee_id = ?`);
-    params.push(ctx.employeeId);
+  const empIds = ctx.employeeIds && ctx.employeeIds.length ? ctx.employeeIds : (ctx.employeeId ? [ctx.employeeId] : []);
+  if (empIds.length) {
+    where.push(`${alias}.employee_id IN (${empIds.map(() => '?').join(',')})`);
+    params.push(...empIds);
   }
   if (ctx.status) {
     where.push(`${alias}.status_code = ?`);
@@ -687,17 +693,20 @@ export const REPORTS: ReportDefinition[] = [
       const { from, to } = dateRange(ctx);
       const where = ['o.work_date >= ?', 'o.work_date <= ?'];
       const params: Array<string | number> = [from, to];
-      if (ctx.departmentId) {
-        where.push('e.department_id = ?');
-        params.push(ctx.departmentId);
+      const deptIds2 = ctx.departmentIds && ctx.departmentIds.length ? ctx.departmentIds : (ctx.departmentId ? [ctx.departmentId] : []);
+      if (deptIds2.length) {
+        where.push(`e.department_id IN (${deptIds2.map(() => '?').join(',')})`);
+        params.push(...deptIds2);
       }
-      if (ctx.branchId) {
-        where.push('e.branch_id = ?');
-        params.push(ctx.branchId);
+      const branchIds2 = ctx.branchIds && ctx.branchIds.length ? ctx.branchIds : (ctx.branchId ? [ctx.branchId] : []);
+      if (branchIds2.length) {
+        where.push(`e.branch_id IN (${branchIds2.map(() => '?').join(',')})`);
+        params.push(...branchIds2);
       }
-      if (ctx.employeeId) {
-        where.push('o.employee_id = ?');
-        params.push(ctx.employeeId);
+      const empIds2 = ctx.employeeIds && ctx.employeeIds.length ? ctx.employeeIds : (ctx.employeeId ? [ctx.employeeId] : []);
+      if (empIds2.length) {
+        where.push(`o.employee_id IN (${empIds2.map(() => '?').join(',')})`);
+        params.push(...empIds2);
       }
       const scope = employeeScope(ctx.user, 'e');
       if (scope.sql) {
