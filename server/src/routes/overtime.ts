@@ -138,6 +138,7 @@ router.get('/overtime/recon/export', requirePermission('ot_reconciliation', 'exp
   ];
   const rows = result.rows.map((r) => ({
     ...r,
+    workDate: r.work_date,
     bsDate: adToBs(r.work_date),
     empCode: r.emp_code,
     employeeName: r.employee_name,
