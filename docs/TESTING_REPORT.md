@@ -112,7 +112,7 @@ accounts and without writing to the plant's database.
 | Command | Script | Proves |
 |---|---|---|
 | `npm run verify:dup-sync` | `scripts/verify-duplicate-sync.mjs` | Real ADMS/PUSH payloads (`POST /iclock/cdata?table=ATTLOG`): first send stores 3 punches; identical replay adds 0 (push log 0 inserted / 3 skipped); a mixed payload adds only the 2 new punches; all earlier rows stay byte-identical. Negative control: after rebuilding `raw_punches` without `UNIQUE(fingerprint)`, the same replay inserts 3 duplicates (5 → 8). |
-| `npm run verify:excel` | `scripts/verify-excel-templates.mjs` | `tbl_Master` and `Bio` (Department \| Name \| No. \| Date/Time) workbooks import through the mapping templates stored in SQLite; identical re-uploads are detected as duplicate files and insert nothing; “Download original file” returns the stored upload with an identical SHA-256 and HR's sheet/headers/date format. Negative control: replacing the stored upload makes the download mismatch (then the original is restored). |
+| `npm run verify:excel` | `scripts/verify-excel-templates.mjs` | `tbl_Master` and `Bio` (Department \| Name \| No. \| Date/Time) workbooks import through the mapping templates stored in SQLite; identical re-uploads are detected as duplicate files and insert nothing; the app's own raw-punch export (title block above the table) re-imports with 0 inserted / 2 skipped, which also proves the header row is found below the banner; a shift saved with no grace inherits `default_grace_late` (09:10 punch not late at 15, 10 minutes late at 0); “Download original file” returns the stored upload with an identical SHA-256 and HR's sheet/headers/date format. Negative control: replacing the stored upload makes the download mismatch (then the original is restored). |
 
 Both scripts start the built server against a fresh `DATA_DIR`/database under the OS temp folder
 (`scripts/verify-isolated.mjs` provides the snapshot helpers and the table rebuild). `verify:dup-sync` uses no
@@ -121,8 +121,8 @@ script's `INITIAL_ADMIN_PASSWORD`), so neither depends on the deactivated `hr`/`
 Each run reads the live database read-only and prints its punch / attendance / import-batch counts and
 `integrity_check` before and after; the check fails if they differ.
 
-Observed on this code: `verify:dup-sync` 6/6 passed, `verify:excel` 9/9 passed, live database
-7,643 punches / 4,948 attendance rows / 36 import batches with `integrity_check ok` before and after both runs.
+Observed on this code: `verify:dup-sync` 6/6 passed, `verify:excel` 11/11 passed, live database
+7,740 punches / 5,000 attendance rows / 38 import batches with `integrity_check ok` before and after both runs.
 
 Live ZKTeco integration is still unverified: the exact model and firmware of every terminal (and its ADMS/PUSH
 version when it pushes) must be read from the device and entered on **ZKTeco Devices** before a physical

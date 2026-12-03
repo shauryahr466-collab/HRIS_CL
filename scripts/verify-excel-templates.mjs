@@ -17,7 +17,12 @@
  *   3. "download original file" returns the stored upload byte for byte, so HR's
  *      format is unchanged;
  *   4. the byte-identity check bites: after replacing the stored upload with a
- *      re-rendered workbook, the same download no longer matches.
+ *      re-rendered workbook, the same download no longer matches;
+ *   5. the app's own raw-punch export (title/meta block above the table) is
+ *      re-imported with 0 inserted and every row reported as skipped;
+ *   6. a shift saved without a grace value follows the Settings policy: at the
+ *      15-minute default the same 09:10 punch is not late, and at 0 minutes it
+ *      is 10 minutes late.
  *
  * Needs the built backend (`npm run build`).
  */
@@ -99,12 +104,13 @@ function upload(fileName, kind, buffer) {
   return api('POST', '/import/preview', fd, true);
 }
 
-function commit(preview, template, fileName, policy = 'update') {
+// Commit either through a stored template or with the preview's own mapping.
+function commit(preview, { template, mapping, fileName, policy = 'update' }) {
   return api('POST', '/import/commit', {
     fileHash: preview.fileHash,
-    kind: template.kind,
-    mapping: JSON.parse(template.mapping_json),
-    templateId: template.id,
+    kind: template?.kind ?? 'punches',
+    mapping: mapping ?? JSON.parse(template.mapping_json),
+    templateId: template?.id,
     policy,
     fileName,
   });
@@ -114,13 +120,21 @@ function sha256(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
-async function downloadBatchFile(batchId) {
-  const res = await fetch(`${base}/api/import/batches/${batchId}/file`, {
-    headers: { cookie },
-    signal: AbortSignal.timeout(30000),
-  });
+async function getFile(apiPath) {
+  const res = await fetch(`${base}/api${apiPath}`, { headers: { cookie }, signal: AbortSignal.timeout(30000) });
   const bytes = Buffer.from(await res.arrayBuffer());
-  return { status: res.status, bytes, disposition: res.headers.get('content-disposition') || '' };
+  assert(res.ok, `GET ${apiPath} -> ${res.status}`);
+  return { bytes, disposition: res.headers.get('content-disposition') || '' };
+}
+
+async function pushPunch(line) {
+  const res = await fetch(`${base}/iclock/cdata?SN=GRACE-PROOF&table=ATTLOG`, {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: line,
+    signal: AbortSignal.timeout(15000),
+  });
+  assert(res.ok, `punch push -> ${res.status} ${await res.text()}`);
 }
 
 async function main() {
@@ -186,7 +200,7 @@ async function main() {
       for (const [field, column] of Object.entries(storedMapping)) {
         assert(preview.mapping[field] === column, `the template maps ${field} to column ${column}, the server found ${preview.mapping[field]}`);
       }
-      const result = await commit(preview, masterTemplate, masterFileName);
+      const result = await commit(preview, { template: masterTemplate, fileName: masterFileName });
       masterBatchId = result.batchId;
       assert(result.inserted === 1 && result.rejected === 0, `commit inserted=${result.inserted} rejected=${result.rejected}`);
       const employees = await api('GET', '/employees?pageSize=10&search=TPL-EMP-01');
@@ -200,7 +214,7 @@ async function main() {
       const preview = await upload(masterFileName, 'employees', masterBuffer);
       assert(preview.duplicateFile === true, 'the identical file was not detected as a duplicate');
       assert(preview.previousImport?.id === masterBatchId, `previous import reported as #${preview.previousImport?.id}`);
-      const result = await commit(preview, masterTemplate, masterFileName, 'skip_existing');
+      const result = await commit(preview, { template: masterTemplate, fileName: masterFileName, policy: 'skip_existing' });
       assert(result.inserted === 0 && result.updated === 0, `the repeat import inserted ${result.inserted} / updated ${result.updated}`);
       return `duplicate of batch #${masterBatchId} detected; 0 inserted, 0 updated`;
     });
@@ -222,7 +236,7 @@ async function main() {
       for (const [field, column] of Object.entries(storedMapping)) {
         assert(preview.mapping[field] === column, `the template maps ${field} to column ${column}, the server found ${preview.mapping[field]}`);
       }
-      const result = await commit(preview, bioTemplate, bioFileName);
+      const result = await commit(preview, { template: bioTemplate, fileName: bioFileName });
       bioBatchId = result.batchId;
       assert(result.inserted === 2 && result.rejected === 0, `commit inserted=${result.inserted} rejected=${result.rejected}`);
       return `batch #${bioBatchId}: 2 punches inserted from Department | Name | No. | Date/Time`;
@@ -232,10 +246,70 @@ async function main() {
       const preview = await upload(bioFileName, 'punches', bioBuffer);
       assert(preview.duplicateFile === true, 'the identical Bio file was not detected as a duplicate');
       assert(preview.previousImport?.id === bioBatchId, `previous import reported as #${preview.previousImport?.id}`);
-      const result = await commit(preview, bioTemplate, bioFileName);
+      const result = await commit(preview, { template: bioTemplate, fileName: bioFileName });
       assert(result.inserted === 0, `the repeat import inserted ${result.inserted} punch(es)`);
       assert(result.skipped === 2, `the repeat import skipped ${result.skipped} row(s), expected 2`);
       return `duplicate of batch #${bioBatchId} detected; 0 inserted, 2 skipped`;
+    });
+
+    // ------------------------------------------- the app's own export, re-imported
+    await check("The app's own raw-punch export re-imports without adding a punch", async () => {
+      const exported = await getFile('/export/raw-punches?from=2026-12-01&to=2026-12-01');
+      const fileName = 'raw-punches-roundtrip.xlsx';
+      const preview = await upload(fileName, 'punches', exported.bytes);
+      assert(
+        Array.isArray(preview.headers) && preview.headers.includes('Punch Date & Time (AD)'),
+        `the header row was not found below the export's title block: ${JSON.stringify(preview.headers)}`,
+      );
+      assert(preview.totalRows === 2 && preview.ready === 2, `preview read ${preview.totalRows} data row(s), ${preview.ready} ready`);
+      const result = await commit(preview, { mapping: preview.mapping, fileName, policy: 'skip_existing' });
+      assert(result.inserted === 0 && result.skipped === 2, `re-import inserted=${result.inserted} skipped=${result.skipped}, expected 0 inserted / 2 skipped`);
+      return `${exported.bytes.length}-byte export parsed under its title block; 0 inserted, 2 skipped`;
+    });
+
+    // --------------------------------------- grace policy (Settings -> calculation)
+    await check('A shift with no grace follows the Settings default, and changing it changes late minutes', async () => {
+      const initial = await api('GET', '/settings');
+      assert(String(initial.settings.default_grace_late) === '15', `default_grace_late is ${initial.settings.default_grace_late}, expected 15`);
+
+      const shift = await api('POST', '/shifts', {
+        code: 'GINH',
+        name: 'Grace inherit check',
+        startTime: '09:00',
+        endTime: '17:00',
+        graceLate: null,
+        graceEarly: null,
+      });
+      const shifts = await api('GET', '/shifts');
+      const saved = (shifts.rows || []).find((s) => s.id === shift.id);
+      assert(saved, 'the new shift is missing from the shift master');
+      assert(saved.grace_late_min === null && saved.grace_early_min === null, `stored grace is ${saved.grace_late_min}/${saved.grace_early_min}, expected null (inherit)`);
+
+      const employee = await api('POST', '/employees', {
+        empCode: 'GRACE-01',
+        name: 'Grace Policy Verification',
+        biometricId: '9502',
+        shiftId: shift.id,
+      });
+      await pushPunch('9502\t2026-12-01 09:10:00\t0\t1');
+
+      const lateFor = async () => {
+        const res = await api('GET', `/analysis/late-early?from=2026-12-01&to=2026-12-01&employeeId=${employee.id}`);
+        return res.rows || [];
+      };
+      const reprocess = () => api('POST', '/processing/run', { from: '2026-12-01', to: '2026-12-01', employeeIds: [employee.id] });
+
+      await reprocess();
+      const atDefault = await lateFor();
+      assert(atDefault.length === 0, `a 09:10 punch was already late under the 15-minute default: ${JSON.stringify(atDefault[0])}`);
+
+      await api('PUT', '/settings', { settings: { default_grace_late: 0 } });
+      await reprocess();
+      const atZero = await lateFor();
+      assert(atZero.length === 1, `with a 0-minute policy the punch was not reported late (${atZero.length} row(s))`);
+      const minutes = Number(atZero[0].late_minutes);
+      assert(minutes === 10, `late minutes at a 0-minute policy are ${minutes}, expected 10`);
+      return 'shift saved with null grace inherited the 15-minute default (not late); at policy 0 the same punch is 10 minutes late';
     });
 
     // ------------------------------------------------------------ download
@@ -244,8 +318,7 @@ async function main() {
       const detail = await api('GET', `/import/batches/${bioBatchId}`);
       storedPath = detail.batch?.stored_path || '';
       assert(storedPath && fs.existsSync(storedPath), `the batch's stored file is missing (${storedPath || 'no path'})`);
-      const download = await downloadBatchFile(bioBatchId);
-      assert(download.status === 200, `download -> ${download.status}`);
+      const download = await getFile(`/import/batches/${bioBatchId}/file`);
       assert(download.disposition.toLowerCase().includes('attachment'), `content-disposition is ${download.disposition}`);
       assert(download.disposition.includes(bioFileName), `content-disposition does not name ${bioFileName}: ${download.disposition}`);
       assert(sha256(download.bytes) === bioSha, `downloaded bytes differ from the upload (sha ${sha256(download.bytes)} vs ${bioSha})`);
@@ -274,15 +347,14 @@ async function main() {
       ]);
       try {
         fs.writeFileSync(storedPath, reRendered);
-        const tampered = await downloadBatchFile(bioBatchId);
-        assert(tampered.status === 200, `download after replacement -> ${tampered.status}`);
+        const tampered = await getFile(`/import/batches/${bioBatchId}/file`);
         assert(
           sha256(tampered.bytes) !== bioSha,
           'the download still matched the original upload even though the stored file had been replaced, so the byte check proves nothing',
         );
         const tamperedSha = sha256(tampered.bytes);
         fs.writeFileSync(storedPath, original);
-        const restored = await downloadBatchFile(bioBatchId);
+        const restored = await getFile(`/import/batches/${bioBatchId}/file`);
         assert(sha256(restored.bytes) === bioSha, 'the original upload was not restored byte for byte');
         return `replaced file downloaded as ${tamperedSha.slice(0, 16)}… (mismatch detected); original restored and matching again`;
       } finally {

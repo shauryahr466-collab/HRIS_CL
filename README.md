@@ -146,7 +146,7 @@ It uses an ASCII temporary folder, so it does not need a real `D:` drive.
 
 ```
 npm run verify:dup-sync   # duplicate-proof biometric sync + negative control
-npm run verify:excel      # HR-format Excel import, duplicate re-upload + byte-identical download
+npm run verify:excel      # HR-format import, duplicate re-upload, export round trip, grace policy, byte-identical download
 ```
 
 Both checks build their own throw-away `DATA_DIR` and database under the OS temp folder and start the built
@@ -176,6 +176,11 @@ templates stored in the database and proves:
 - the Bio layout (`Department | Name | No. | Date/Time`) imports its punches through its stored template;
 - re-uploading that identical Bio file is detected as a duplicate and inserts 0 punches, 2 skipped — the same
   unique fingerprint that `verify:dup-sync` removes is the guarantee here;
+- the app's **own raw-punch export** (title/subtitle/meta rows above the table) is re-imported: the header row is
+  found below the banner, 0 punches are inserted and all 2 rows are reported skipped;
+- a shift saved **without a grace value** inherits the Settings policy: a 09:10 punch is not late at the
+  15-minute default and is 10 minutes late once `default_grace_late` is set to 0 — so changing the policy
+  really changes the calculation;
 - **“Download original file”** returns the stored upload byte for byte (SHA-256 of the download equals the
   uploaded file), with HR's sheet name, headers and `12/01/2026 08:03:12 AM` date format intact;
 - **negative control:** after replacing the stored upload with a re-rendered workbook, the same download no
