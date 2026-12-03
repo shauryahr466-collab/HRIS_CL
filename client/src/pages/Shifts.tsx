@@ -33,7 +33,7 @@ const LAYOUT: SectionDef[] = [
     { name: 'startTime', width: 4 }, { name: 'endTime', width: 4 }, { name: 'isOvernight', width: 4 },
     { name: 'breakMinutes', width: 4 }, { name: 'minHours', width: 4 }, { name: 'halfDayHours', width: 4 },
   ]},
-  { key: 's3', step: 'policy', title: 'Grace & buffers', hint: 'Late-in grace 15 min, early-out 0 min are policy defaults.', rows: [
+  { key: 's3', step: 'policy', title: 'Grace & buffers', hint: 'Leave grace blank to inherit the plant policy defaults set in Settings (late-in 15 min, early-out 0 min).', rows: [
     { name: 'graceLate', width: 6 }, { name: 'graceEarly', width: 6 },
     { name: 'inBuffer', width: 6 }, { name: 'outBuffer', width: 6 },
   ]},
@@ -61,8 +61,8 @@ function renderField(name: string, form: any, setForm: (f: any) => void) {
     case 'breakMinutes': return <Field label="Break (minutes)"><Input type="number" value={form.breakMinutes} onChange={(e) => set({ breakMinutes: Number(e.target.value) })} /></Field>;
     case 'minHours': return <Field label="Full day hours"><Input type="number" step="0.5" value={form.minHours} onChange={(e) => set({ minHours: Number(e.target.value) })} /></Field>;
     case 'halfDayHours': return <Field label="Half day hours"><Input type="number" step="0.5" value={form.halfDayHours} onChange={(e) => set({ halfDayHours: Number(e.target.value) })} /></Field>;
-    case 'graceLate': return <Field label="Late grace (minutes)"><Input type="number" value={form.graceLate} onChange={(e) => set({ graceLate: Number(e.target.value) })} /></Field>;
-    case 'graceEarly': return <Field label="Early-out grace (minutes)"><Input type="number" value={form.graceEarly} onChange={(e) => set({ graceEarly: Number(e.target.value) })} /></Field>;
+    case 'graceLate': return <Field label="Late grace (minutes)" hint="Blank = inherit the Settings policy default"><Input type="number" placeholder="Default" value={form.graceLate ?? ''} onChange={(e) => set({ graceLate: e.target.value === '' ? null : Number(e.target.value) })} /></Field>;
+    case 'graceEarly': return <Field label="Early-out grace (minutes)" hint="Blank = inherit the Settings policy default"><Input type="number" placeholder="Default" value={form.graceEarly ?? ''} onChange={(e) => set({ graceEarly: e.target.value === '' ? null : Number(e.target.value) })} /></Field>;
     case 'otAfter': return <Field label="OT after (minutes)" hint="OT only counted beyond shift hours plus this threshold"><Input type="number" value={form.otAfter} onChange={(e) => set({ otAfter: Number(e.target.value) })} /></Field>;
     case 'otEligible': return <Field label="OT eligible"><Select value={form.otEligible ? '1' : '0'} onChange={(e) => set({ otEligible: e.target.value === '1' })}><option value="1">Yes</option><option value="0">No</option></Select></Field>;
     case 'inBuffer': return <Field label="In buffer (minutes)"><Input type="number" value={form.inBuffer} onChange={(e) => set({ inBuffer: Number(e.target.value) })} /></Field>;

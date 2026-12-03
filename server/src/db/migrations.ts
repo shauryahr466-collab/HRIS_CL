@@ -707,4 +707,18 @@ UPDATE devices
         OR (protocol = 'push' AND TRIM(COALESCE(push_version, '')) = ''));
 `,
   },
+  {
+    id: 9,
+    name: 'shifts_inherit_grace_policy',
+    sql: `
+-- The late/early-out grace is a plant-wide policy (Settings → default_grace_late
+-- / default_grace_early). A shift stores -1 to mean "follow that policy"; a
+-- non-negative value is an explicit per-shift override. Shifts that still carry
+-- the original 15/0 defaults are switched to inherit, so changing the policy
+-- setting really changes every day's late/early-out calculation.
+UPDATE shifts
+   SET grace_late_min = -1, grace_early_min = -1
+ WHERE grace_late_min = 15 AND grace_early_min = 0;
+`,
+  },
 ];

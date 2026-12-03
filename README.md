@@ -96,8 +96,8 @@ help; `npm run up` brings everything back in one command. On a normal server PC,
 and the preview will not need attention at all.
 
 Logs go to `<DATA_DIR>/logs/server.log`. Stop everything with `npm run down` (`scripts/down.mjs`, which stops
-the supervisor and its backend) or `scripts\stop-server.bat` (Windows). `scripts\start-server.bat` still runs
-the server in a visible window instead.
+the supervisor and its backend) or `scripts\stop-server.bat` (Windows). `scripts\start-server.bat` runs the same
+self-healing supervisor in a visible window, so the Windows plant PC gets the same crash recovery and heartbeat.
 
 ## Prove the preview works in one command
 

@@ -244,8 +244,12 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
         const outDate = lastOut ? new Date(lastOut.replace(' ', 'T')) : null;
         const fullSpan = instanceSpanMinutes(shift);
         const expectedWork = Math.max(0, fullSpan - shift.break_minutes);
-        const graceLate = shift.grace_late_min ?? Number(settings.default_grace_late ?? 15);
-        const graceEarly = shift.grace_early_min ?? Number(settings.default_grace_early ?? 0);
+        // A shift stores -1 (or NULL) for "inherit the plant policy" and a
+        // non-negative value for an explicit override.
+        const shiftLate = shift.grace_late_min === null || shift.grace_late_min === undefined ? -1 : Number(shift.grace_late_min);
+        const shiftEarly = shift.grace_early_min === null || shift.grace_early_min === undefined ? -1 : Number(shift.grace_early_min);
+        const graceLate = shiftLate < 0 ? Number(settings.default_grace_late ?? 15) : shiftLate;
+        const graceEarly = shiftEarly < 0 ? Number(settings.default_grace_early ?? 0) : shiftEarly;
 
         let worked = 0;
         if (inDate && outDate) {

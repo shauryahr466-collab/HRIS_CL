@@ -2,6 +2,13 @@
 setlocal
 cd /d "%~dp0.."
 
+rem Same preconditions as "npm run up": dependencies and the built server must
+rem exist before the supervisor can start the backend.
+if not exist node_modules (
+  echo Dependencies not found. Running installation first...
+  call scripts\install.bat
+  if errorlevel 1 exit /b 1
+)
 if not exist dist-server\index.js (
   echo Server build not found. Running installation first...
   call scripts\install.bat
@@ -23,13 +30,17 @@ echo ============================================
 echo  Data folder : %DATA_FOLDER%
 echo  Database    : %DB_FOLDER%
 echo  Web address : http://localhost:3000  (and http://THIS-PC-IP:3000 on the LAN)
-echo  Keep this window open. Press Ctrl+C to stop the server.
+echo  Press Ctrl+C to stop. Closing this window leaves the server running.
 echo ============================================
 echo.
 
-node dist-server\index.js
+rem Run under the self-healing supervisor so a crashed or hung backend is
+rem restarted automatically and /api/health is probed every 30 seconds.
+rem This is the same supervisor "npm run up" uses. Closing this window is
+rem safe: the supervisor ignores SIGHUP and keeps the backend running.
+node scripts\serve.mjs
 if errorlevel 1 (
   echo.
-  echo [ERROR] The server stopped unexpectedly. Check the messages above.
+  echo [ERROR] The supervisor stopped unexpectedly. Check the messages above.
   pause
 )

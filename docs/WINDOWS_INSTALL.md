@@ -90,7 +90,10 @@ file to compare its counts and integrity check before and after. None of them wr
 scripts\start-server.bat
 ```
 
-Keep the window open (or run it as a scheduled task / service — see below). Open:
+This runs `scripts\serve.mjs`, the self-healing supervisor: it restarts the backend within seconds if it crashes
+or is killed, probes `/api/health` every 30 seconds, and records its PID in `<DATA_DIR>\run\serve.pid`. Closing
+the window does not stop it (`SIGHUP` is ignored); run `scripts\stop-server.bat` or `npm run down` to stop
+everything. Keep the window open to watch the logs (or run it as a scheduled task / service — see below). Open:
 
 ```
 http://localhost:3000
@@ -105,14 +108,15 @@ Use **Task Scheduler**:
 1. Create Task → "Run whether user is logged on or not".
 2. Trigger: **At startup**, delay 30 seconds.
 3. Action: Start a program → `D:\AttendanceApp\scripts\start-server.bat`
-   (or `node.exe` with argument `D:\AttendanceApp\dist-server\index.js`).
+   (or `node.exe` with argument `D:\AttendanceApp\scripts\serve.mjs` — the supervisor, never `dist-server\index.js`
+   directly, so the task keeps its crash recovery and heartbeat).
 4. Disable "Stop the task if it runs longer than…".
 
 "Start in" does not matter: the data folder comes from `attendance.config.json` in the application folder,
 never from the working directory.
 
-Alternatively use [NSSM](https://nssm.cc) to install `node dist-server\index.js` as a Windows service with
-`AppDirectory` set to the project folder and `DATA_DIR` in the environment.
+Alternatively use [NSSM](https://nssm.cc) to install `node scripts\serve.mjs` (the supervisor) as a Windows
+service with `AppDirectory` set to the project folder and `DATA_DIR` in the environment.
 
 ## 6. Windows Firewall
 

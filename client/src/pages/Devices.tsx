@@ -211,9 +211,10 @@ export default function Devices() {
       </div>
 
       {(data?.rows ?? []).some((d: any) => d.integration?.applicable && !d.integration.ready) ? (
-        <Notice tone="info">
-          Fill in the exact model, firmware version and protocol confirmation on each real terminal before enabling it. The device list
-          shows what is still missing for every placeholder.
+        <Notice tone="warn">
+          <strong>Real ZKTeco communication is disabled until each terminal's site details are supplied.</strong> Every real terminal
+          needs its exact model, firmware version and (for ADMS/PUSH units) the push protocol version, plus an on-site protocol
+          confirmation, before it can be enabled or synchronised. The device list shows what is still missing on each one.
         </Notice>
       ) : null}
 

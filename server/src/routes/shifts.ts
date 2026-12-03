@@ -11,11 +11,23 @@ const router = Router();
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // ------------------------------------------------------------------ shift master
+// A stored -1 means "inherit the plant grace policy" (Settings). The API exposes
+// that as null so the screens show an empty field instead of a magic number.
+function graceForApi(value: number | null | undefined): number | null {
+  return value === null || value === undefined || Number(value) < 0 ? null : Number(value);
+}
+
+function graceFromBody(value: unknown): number {
+  if (value === null || value === undefined || value === '') return -1;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : -1;
+}
+
 router.get('/shifts', requirePermission('shifts', 'view'), ah((_req, res) => {
-  const rows = all(
+  const rows = all<any>(
     `SELECT s.*, (SELECT COUNT(*) FROM employees e WHERE e.shift_id = s.id) AS employee_count
        FROM shifts s ORDER BY s.name`,
-  );
+  ).map((row) => ({ ...row, grace_late_min: graceForApi(row.grace_late_min), grace_early_min: graceForApi(row.grace_early_min) }));
   res.json({ rows });
 }));
 
@@ -36,8 +48,8 @@ function validateShift(body: any) {
     code, name, startTime, endTime,
     breakMinutes: Math.max(0, Number(body?.breakMinutes ?? 0)),
     minHours, halfDay,
-    graceLate: Math.max(0, Number(body?.graceLate ?? 15)),
-    graceEarly: Math.max(0, Number(body?.graceEarly ?? 0)),
+    graceLate: graceFromBody(body?.graceLate),
+    graceEarly: graceFromBody(body?.graceEarly),
     isOvernight: body?.isOvernight ? 1 : endTime <= startTime ? 1 : 0,
     otAfter: Math.max(0, Number(body?.otAfter ?? 30)),
     otEligible: body?.otEligible === false ? 0 : 1,

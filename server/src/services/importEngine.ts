@@ -84,6 +84,47 @@ export function normalizeHeader(h: string): string {
   return h.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+const HEADER_TOKENS: string[] = (() => {
+  const set = new Set<string>();
+  for (const def of Object.values(IMPORT_KINDS)) {
+    for (const f of def.fields) {
+      set.add(normalizeHeader(f.label));
+      for (const a of f.aliases ?? []) set.add(normalizeHeader(a));
+    }
+  }
+  return [...set].filter((t) => t.length > 1);
+})();
+
+/**
+ * How many distinct cells of a row read like a known import column header.
+ * Distinct matters: a merged banner cell is reported once per column span and
+ * would otherwise look like a nine-column header row.
+ */
+function headerScore(row: any[]): number {
+  const seen = new Set<string>();
+  let score = 0;
+  for (const value of row) {
+    const cell = normalizeHeader(String(value ?? ''));
+    if (!cell || seen.has(cell)) continue;
+    seen.add(cell);
+    if (HEADER_TOKENS.some((token) => cell === token || cell.includes(token))) score++;
+  }
+  return score;
+}
+
+/**
+ * Find the real header row: application exports put a title, subtitle and meta
+ * lines above the table, while HR workbooks start with the header on row 1.
+ * The first row in the first 20 that carries two or more known column labels
+ * wins; when nothing matches, row 1 is used as before.
+ */
+function findHeaderRow(rows: any[][]): number {
+  for (let i = 0; i < Math.min(rows.length, 20); i++) {
+    if (headerScore(rows[i]) >= 2) return i;
+  }
+  return 0;
+}
+
 export function autoMap(headers: string[], kind: string): Record<string, number | null> {
   const def = IMPORT_KINDS[kind];
   const mapping: Record<string, number | null> = {};
@@ -237,9 +278,13 @@ export async function parseWorkbook(buffer: Buffer, fileName: string, sheetName?
   // drop fully empty leading rows
   while (rows.length && rows[0].every((v) => v === null || v === undefined || String(v).trim() === '')) rows.shift();
   if (!rows.length) throw badRequest('The uploaded file contains no data');
-  const headerRow = rows[0].map((h) => String(h ?? '').trim());
+  // App exports carry a title/subtitle/meta block above the table. Skip those
+  // banner rows so an exported workbook can be re-imported unchanged (and HR
+  // workbooks that start with a header still read row 1 as the header).
+  const headerIndex = findHeaderRow(rows);
+  const headerRow = rows[headerIndex].map((h) => String(h ?? '').trim());
   const headers = headerRow.map((h, i) => h || `Column ${i + 1}`);
-  const dataRows = rows.slice(1).filter((r) => r.some((v) => v !== null && v !== undefined && String(v).trim() !== ''));
+  const dataRows = rows.slice(headerIndex + 1).filter((r) => r.some((v) => v !== null && v !== undefined && String(v).trim() !== ''));
   return { sheets, sheetName: used, headers, rows: dataRows };
 }
 
