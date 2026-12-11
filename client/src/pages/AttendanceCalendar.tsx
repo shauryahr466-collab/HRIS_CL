@@ -10,6 +10,7 @@ import {
   toNepaliDigits,
 } from '../bs';
 import { useFetch, useRealtime } from '../hooks';
+import { displayLabel } from '../attendanceCodes';
 import { Button, Card, Input, Notice, PageHeader, Select, Spinner } from '../ui';
 
 const WEEKDAYS = [
@@ -77,7 +78,7 @@ const KIND_SHORT: Record<string, string> = {
 };
 
 const statusLabel = (code?: string | null) =>
-  code ? SHORT_STATUS[code] ?? code : 'Not marked';
+  code ? displayLabel(code) : 'Not marked';
 
 function adRangeLabel(from?: string, to?: string): string {
   if (!from || !to) return '';

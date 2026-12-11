@@ -92,8 +92,8 @@ export function seedBase(log: (msg: string) => void = () => {}) {
 
     for (const c of SEED_ATTENDANCE_CODES) {
       run(
-        `INSERT OR IGNORE INTO attendance_codes (code, name, category, is_present, is_paid, paid_factor, color, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT OR IGNORE INTO attendance_codes (code, name, category, is_present, is_paid, paid_factor, color, sort_order, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         c.code,
         c.name,
         c.category,
@@ -102,6 +102,7 @@ export function seedBase(log: (msg: string) => void = () => {}) {
         c.paid_factor,
         c.color,
         c.sort,
+        (c as any).is_active ?? 1,
       );
     }
 
@@ -120,6 +121,22 @@ export function seedBase(log: (msg: string) => void = () => {}) {
         lt.name,
         lt.paid,
         lt.entitlement,
+      );
+    }
+
+    // The three contractors named in the requirement guide. They start as
+    // inactive drafts so HR can confirm the name and contact details before any
+    // worker is linked. INSERT OR IGNORE keeps later HR edits and never
+    // duplicates a row on restart.
+    for (const c of [
+      { code: 'ISTS', name: 'Indra Sarovar Talent Square' },
+      { code: 'GSS', name: 'Global Security Service' },
+      { code: 'RAE', name: 'RA Energy' },
+    ]) {
+      run(
+        `INSERT OR IGNORE INTO contractors (code, name, is_active) VALUES (?, ?, 0)`,
+        c.code,
+        c.name,
       );
     }
 

@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { adToBs, bsDateLabel, bsDateLabelNepali, bsToAd } from './bs';
+import { displayCode } from './attendanceCodes';
 
 // ---------------------------------------------------------------- toasts
 type ToastKind = 'success' | 'error' | 'info';
@@ -435,24 +436,17 @@ export function Pagination({
 // ---------------------------------------------------------------- badges
 const STATUS_TONES: Record<string, string> = {
   P: 'green',
-  OT: 'teal',
-  A: 'red',
-  WO: 'slate',
-  PH: 'purple',
-  PL: 'blue',
-  UL: 'amber',
-  MP: 'orange',
-  OD: 'cyan',
-  FD: 'emerald',
-  FA: 'fuchsia',
-  HD: 'yellow',
+  H: 'yellow',
+  FP: 'fuchsia',
+  L: 'blue',
 };
 
 export function StatusBadge({ code, title }: { code?: string | null; title?: string }) {
   if (!code) return <span className="muted">—</span>;
+  const shown = displayCode(code);
   return (
-    <span className={`badge tone-${STATUS_TONES[code] ?? 'slate'}`} title={title}>
-      {code}
+    <span className={`badge tone-${STATUS_TONES[shown] ?? 'slate'}`} title={title}>
+      {shown}
     </span>
   );
 }

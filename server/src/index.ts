@@ -19,6 +19,8 @@ import { MIGRATIONS } from './db/migrations';
 import authRoutes from './routes/auth';
 import userRoutes from './routes/users';
 import employeeRoutes from './routes/employees';
+import contractorRoutes from './routes/contractors';
+import contractorRuleRoutes from './routes/contractorRules';
 import deviceRoutes from './routes/devices';
 import attendanceRoutes from './routes/attendance';
 import shiftRoutes from './routes/shifts';
@@ -70,6 +72,8 @@ app.use('/api', (req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api', userRoutes);
 app.use('/api', employeeRoutes);
+app.use('/api', contractorRoutes);
+app.use('/api', contractorRuleRoutes);
 app.use('/api', deviceRoutes);
 app.use('/api', attendanceRoutes);
 app.use('/api', shiftRoutes);

@@ -157,13 +157,21 @@ router.get('/export/employees', requirePermission('employees', 'export'), ah(asy
   const params: Array<string | number> = [];
   if (req.query.status) { where.push('e.status = ?'); params.push(str(req.query.status, 20)); }
   if (req.query.departmentId) { where.push('e.department_id = ?'); params.push(Number(req.query.departmentId)); }
+  if (req.query.contractorId) { where.push('e.contractor_id = ?'); params.push(Number(req.query.contractorId)); }
+  if (req.query.workLocation) { where.push('e.work_location = ?'); params.push(str(req.query.workLocation, 20)); }
+  if (req.query.verificationStatus) { where.push('e.verification_status = ?'); params.push(str(req.query.verificationStatus, 20)); }
   const scope = employeeScope(req.user, 'e');
   if (scope.sql) { where.push(scope.sql.replace(/^\s*AND\s*/,'')); params.push(...scope.params); }
   const rows = all<any>(
-    `SELECT e.emp_code, e.biometric_id, e.name, b.name AS branch, d.name AS department, e.section, e.designation,
+    `SELECT e.emp_code, e.biometric_id, e.name, c.name AS contractor, e.work_location, b.name AS branch,
+            d.name AS department, e.section, e.designation, e.skill_category, e.father_name,
+            e.id_document_type, e.id_number, e.bank_account, e.pf_number, e.esi_number, e.daily_wage_rate,
+            e.verification_status, e.verification_remarks, dev.name AS biometric_device,
             e.grade, e.category, e.status, e.doj, e.dol, sup.name AS supervisor, hod.name AS hod, s.code AS shift,
             e.phone, e.email, e.address, e.remarks
        FROM employees e LEFT JOIN departments d ON d.id=e.department_id LEFT JOIN branches b ON b.id=e.branch_id
+       LEFT JOIN contractors c ON c.id=e.contractor_id
+       LEFT JOIN devices dev ON dev.id=e.biometric_device_id
        LEFT JOIN shifts s ON s.id=e.shift_id LEFT JOIN employees sup ON sup.id=e.supervisor_id
        LEFT JOIN employees hod ON hod.id=e.hod_id
       WHERE ${where.join(' AND ')} ORDER BY e.emp_code`,
@@ -171,12 +179,25 @@ router.get('/export/employees', requirePermission('employees', 'export'), ah(asy
   );
   const columns: ExportColumn[] = [
     { key: 'emp_code', header: 'Employee Code' },
-    { key: 'biometric_id', header: 'Biometric ID' },
     { key: 'name', header: 'Employee Name', width: 24 },
-    { key: 'branch', header: 'Branch' },
+    { key: 'father_name', header: "Father's Name", width: 20 },
+    { key: 'contractor', header: 'Contractor', width: 24 },
+    { key: 'work_location', header: 'Work Location' },
     { key: 'department', header: 'Department' },
-    { key: 'section', header: 'Section' },
     { key: 'designation', header: 'Designation' },
+    { key: 'skill_category', header: 'Skill Category' },
+    { key: 'id_document_type', header: 'ID Document' },
+    { key: 'id_number', header: 'ID Number', width: 18 },
+    { key: 'bank_account', header: 'Bank Account', width: 20 },
+    { key: 'pf_number', header: 'PF Number' },
+    { key: 'esi_number', header: 'ESI Number' },
+    { key: 'daily_wage_rate', header: 'Daily Wage Rate', align: 'right' },
+    { key: 'verification_status', header: 'Verification' },
+    { key: 'verification_remarks', header: 'Verification Remarks', width: 22 },
+    { key: 'biometric_device', header: 'Biometric Device' },
+    { key: 'biometric_id', header: 'Biometric ID' },
+    { key: 'branch', header: 'Branch' },
+    { key: 'section', header: 'Section' },
     { key: 'grade', header: 'Grade' },
     { key: 'category', header: 'Category' },
     { key: 'status', header: 'Status' },

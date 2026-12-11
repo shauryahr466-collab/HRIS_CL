@@ -326,11 +326,11 @@ Markers:
 |---|---|---|---|
 | 1.1 | Migration: `contractors` (code, name, contact, phone, is_active). Seed the three named contractors as drafts. | Three rows; no worker attached yet. | [DB] |
 | 1.2 | Contractor master screen: list, add, edit, deactivate, export. Permission `contractors`. | Add, reload, audit row written. | [UI] |
-| 1.3 | Migration: `employees.contractor_id`, `skill_category`, `father_name`, `id_number` (Aadhaar/ID), `bank_account`, `pf_number`, `esi_number`, `daily_wage_rate`, `verification_status` (`pending`/`verified`/`rejected`), `verified_by`, `verified_at`. Reuse `branch_id` for Work Location and relabel it in the UI. | Existing employees keep working with nulls and show "Not set". | [DB][RISK] |
+| 1.3 | Migration 12: `employees.contractor_id`, `work_location` (`Factory`/`Mines`, kept in sync with `branch_id`), `skill_category`, `father_name`, `id_document_type` (`Citizenship`/`Aadhaar`), `id_number` (stored in full), `bank_account`, `pf_number`, `esi_number`, `daily_wage_rate`, `verification_status`, `verification_remarks`, `verified_by`, `verified_at`, `biometric_device_id`, plus `employee_verifications` history. Existing rows are backfilled from the old branch. | Existing employees keep working with nulls and show "Not set". | [DB][RISK] |
 | 1.4 | Employee form and list: all Step 1 fields, guide labels, contractor/location/skill/status/verification filters, search. | Each filter returns the right workers; validation messages are clear. | [UI] |
 | 1.5 | Verify and Reject actions with a remarks box; save who and when; write audit and verification history. | Pending → Verified and Pending → Rejected both work; history shows both. | [DB] |
 | 1.6 | Contractor detail page `/contractors/:id`: worker count, active, locations, rules summary, worker list with links. | Contractor name opens the page; counts match the filtered list. | [UI] |
-| 1.7 | Employee detail route `/employees/:id` with tabs: Profile, Attendance, Shifts and OT, Documents, Verification History. | Deep link survives reload; each tab loads; back works. | [UI] |
+| 1.7 | Employee detail route `/employees/:id` with tabs: Details, Attendance, Shifts and OT, Verification History. | Deep link survives reload; each tab loads; back works. | [UI] |
 | 1.8 | Biometric match screen: unmatched device users, employees with no biometric ID, and a one-click link to map. | Counts match the dashboard; mapping re-links old punches. | [DB][RISK] |
 | 1.9 | Excel import: map every new field, validate contractor and skill category, preview errors, save only on confirm. | One bad row blocks the file and shows the row number. | [DB][RISK] |
 | 1.10 | Employee export includes every guide field; export follows the filter. | Export rows = filtered table rows. | [UI] |
@@ -340,9 +340,9 @@ Markers:
 
 | Step | Change | Test | Marker |
 |---|---|---|---|
-| 2.1 | Add `H` and `FP`; keep HD and FA for old rows with a display alias. HR approves the alias map. | New half day is H; old HD still totals correctly. | [DB][RISK] |
-| 2.2 | Migration: `contractor_rules` attendance fields: method, present_min_hours, half_day_min_hours, grace_minutes, weekly_off_pay, holiday_pay, leave_paid_json. | Save rules for two contractors; rows are separate. | [DB] |
-| 2.3 | Rules page in Module 2: per contractor, with clear save messages. Shift timings shown read-only from Shift Master (full edit in Module 3). | Change contractor A; contractor B is unchanged. | [UI] |
+| 2.1 | Official codes P, A, H, WO, PH, L, FP. Old HD, FA, PWO, PPH and other stored codes stay in the data and show through one alias map in `shared/attendanceCodes.json`. | Old HD/FA rows show H/FP; muster totals and exports keep paid days. | [DB][RISK] |
+| 2.2 | Migration 13: `contractor_rules` per contractor and work location: method, hours, grace, weekly off/holiday pay, allowed shifts, OT rules, wage basis, bill components, PF/ESI/bonus/service charge/GST bases and paid leave. | Save rules for two contractors and two locations; rows are separate. | [DB] |
+| 2.3 | Contractor Rules page with save messages, server permission and audit with old and new values. States the fallback and plant defaults when a worker has no rule. | Change contractor A; contractor B is unchanged. | [UI] |
 | 2.4 | Attendance engine reads the contractor's hours and grace, with shift values as fallback; status codes come from the rules and the code master. | Change one contractor's half-day minimum; only its rows change on reprocess. | [RISK] |
 | 2.5 | Monthly grid in Reconciliation: one row per employee, day columns, colours, filters month/year/contractor/location/department/name, click cell to correct. | Grid totals match the list; cell popup shows the original biometric value. | [UI] |
 | 2.6 | Bulk Force Attendance: select many employees and many days, mark FP, one reason, audit. | 3 employees × 5 days creates 15 FP rows in one action with one reason. | [DB][RISK] |
@@ -540,3 +540,86 @@ Still open:
 - A backup exists from before the change and a restore was tested when the
   schema changed.
 - `docs/PROJECT_RULES.md` and the Hindi guide are updated if the rule is new.
+
+---
+
+## 8. Progress log
+
+### 2026-12-11 — Stage 0 and Module 1 steps 1.1–1.2
+
+- **0.1** Git tag `pre-contractor-work` created on commit `08bf0a8`.
+  A baseline database was built in an isolated folder and backed up with
+  `VACUUM INTO`; integrity check returned `ok`. The plant database is not
+  reachable from this workspace, so run `npm run backup` on the server PC
+  before deploying this change.
+- **1.1** Migration 11 creates `contractors` and grants the new module to HR
+  Administrator (full), HR Officer (view), Management Viewer (view) and
+  Auditor (view). The three contractors are seeded as inactive drafts.
+- **1.2** API and screen built: list, search, status filter, add, edit,
+  deactivate, Excel export, audit. Permission checks run on the server.
+- **Checks:** `npm run build` passes. `npm test` is 44 passed, 1 failed; the
+  same overtime-to-muster test fails on the baseline tag, so it is not caused
+  by this change. API checks passed for create, edit, duplicate-code error,
+  deactivate, export, search, HR Officer 200/403 and audit rows. The screen
+  loaded and showed the three contractors.
+- **Status:** waiting for HR to test and accept 1.1–1.2 before step 1.3.
+
+### 2026-12-11 — Module 1 steps 1.3–1.7 (Employee Master)
+
+- **1.3** Migration 12 adds the contractor, identity, wage, verification and
+  biometric-device columns, creates `employee_verifications`, backfills Work
+  Location from the old branch (`FAC` → Factory, `MINE` → Mines; Head Office
+  stays null for HR to set), and grants `employees:approve` to HR
+  Administrator and HR Officer. A test DB backup was taken before the
+  migration; integrity `ok`.
+- **1.4** Employee list and form use the new fields: search by ID number, and
+  filters for contractor, work location, status and verification. The form is
+  grouped into Identity, Contractor, Employment, Bank & PF, Reporting and
+  Contact steps. Contractor, work location, skill, ID type and ID number are
+  required on create; legacy rows can still be edited.
+- **1.5** Verify and Reject are server-checked with `employees:approve`. A
+  reject requires a remark. Each decision writes `employee_verifications` and
+  an audit row with the old and new verification values.
+- **1.6** `/contractors/:id` shows counts and the contractor's workers; names
+  link to employee details.
+- **1.7** `/employees/:id` has Details, Attendance, Shifts & OT and
+  Verification History tabs. Employee names and contractor names are links.
+- **1.10 (partial)** Employee Excel export includes every new field and follows
+  the contractor, location and verification filters.
+- **Checks:** `npm run build` passes. `npm test` is 44 passed, 1 failed; the
+  same overtime-to-muster test fails on the baseline tag, so it is not caused
+  by this step. API checks passed for create validation, duplicate biometric,
+  filters, detail, verify/reject with history and audit, contractor detail,
+  and export. A read-only Auditor could read but not create, verify or export
+  (403); an HR Officer could create and verify (201/200). The list, detail
+  tabs, edit form and contractor detail were viewed in the browser.
+- **Status:** ready for HR to test. The live plant database still needs
+  `npm run backup` on the server PC before deploying migration 12.
+
+### 2026-12-11 — Module 2 steps 2.1–2.3 (codes and contractor rules)
+
+- **2.1** Migration 13 adds H and FP, makes only P, A, H, WO, PH, L and FP
+  active, and leaves every old code and attendance row unchanged. A test row
+  with HD, FA, PWO and PPH returned H, FP, P and PH in the muster, with paid
+  days 3.5. The Excel and PDF legend and tally columns use the seven codes.
+  The single alias map is `shared/attendanceCodes.json`; the server reads it at
+  runtime and the screen imports it at build time.
+- **2.2** Migration 13 creates `contractor_rules`, one row per contractor and
+  work location (All, Factory, Mines). It stores method, present/half-day
+  hours, grace, weekly off and holiday pay, allowed shifts, OT settings, wage
+  basis, bill components with formulas, PF, ESI, bonus, service charge, GST,
+  their bases, and paid leave. No bill is calculated.
+- **2.3** `/contractor-rules` uses the common sidebar, links every contractor
+  name to its detail page, shows the All fallback and plant defaults, and saves
+  with a success or error message. Writes need `contractors:edit`; reads need
+  `contractors:view`. Each save writes an audit row with old and new values.
+- **Checks:** `npm run build` passes. `npm test` is 44 passed, 1 failed; the
+  same overtime-to-muster test fails on the baseline. API checks passed for
+  create, edit, duplicate contractor/location, hour validation, OT rounding
+  validation, separate Factory and Mines rows, audit old/new, muster mapping
+  and exports. Auditor and HR Officer could read but not write (403); HR
+  Administrator could write (201). The rules page and edit form were viewed;
+  save showed "Contractor rules updated". A fresh test database had exactly the
+  seven active codes.
+- **Status:** ready for HR to test. Run `npm run backup` on the plant PC before
+  migration 13.

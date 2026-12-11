@@ -1,0 +1,35 @@
+{
+  "official": [
+    { "code": "P", "name": "Present", "color": "#16a34a" },
+    { "code": "A", "name": "Absent", "color": "#dc2626" },
+    { "code": "H", "name": "Half Day", "color": "#ca8a04" },
+    { "code": "WO", "name": "Weekly Off", "color": "#64748b" },
+    { "code": "PH", "name": "Paid Holiday", "color": "#9333ea" },
+    { "code": "L", "name": "Leave", "color": "#2563eb" },
+    { "code": "FP", "name": "Force Present", "color": "#c026d3" }
+  ],
+  "aliases": {
+    "P": "P",
+    "A": "A",
+    "H": "H",
+    "WO": "WO",
+    "PH": "PH",
+    "L": "L",
+    "FP": "FP",
+    "HD": "H",
+    "FA": "FP",
+    "PWO": "P",
+    "PPH": "PH",
+    "P+OT": "P",
+    "PL": "L",
+    "UL": "L",
+    "OD": "P",
+    "FD": "P",
+    "OT": "P",
+    "MI": "A",
+    "MD": "A",
+    "MP": "A",
+    "SPF": "A",
+    "REVIEW": "A"
+  }
+}

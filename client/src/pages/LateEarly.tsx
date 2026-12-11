@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { download, hours, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, DateField, PageHeader, Pagination, Select, StatCard } from '../ui';
+import { Button, Card, Column, DataTable, DateField, PageHeader, Pagination, Select, StatCard, StatusBadge } from '../ui';
 import { bsDateShort } from '../bs';
 
 export default function LateEarly() {
@@ -35,7 +35,7 @@ export default function LateEarly() {
       align: 'right',
       render: (r: any) => <strong style={{ color: '#b45309' }}>{r[minutesKey]}</strong>,
     },
-    { key: 'status_code', header: 'Status' },
+    { key: 'status_code', header: 'Status', render: (r: any) => <StatusBadge code={r.status_code} /> },
     { key: 'remarks', header: 'Remarks', render: (r) => <span className="small muted">{r.remarks ?? ''}</span> },
   ];
 

@@ -3,6 +3,7 @@ import PDFDocument from 'pdfkit';
 import type { Response } from 'express';
 import { downloadHeaders } from '../lib/http';
 import { formatBsDate, formatDualDate, formatNepalDateTime, todayNepalISO } from '../lib/dates';
+import { displayCode } from '../lib/attendanceCodes';
 
 export interface ExportColumn {
   key: string;
@@ -58,9 +59,15 @@ const STATUS_FILL: Record<string, { fill: string; text: string }> = {
   FD: { fill: 'FFD1FAE5', text: 'FF065F46' },
 };
 
-const isStatusColumn = (key: string) => key === 'status' || key === 'status_code' || key === 'stage' || /^d\d+$/.test(key);
+const isStatusColumn = (key: string) => key === 'status_code' || /^d\d+$/.test(key);
 
-const statusOf = (value: unknown) => String(value ?? '').replace('*', '').trim().toUpperCase();
+const statusOf = (value: unknown) => displayCode(String(value ?? '').replace('*', '').trim());
+
+/** Show the official code in exported cells, but keep the late star. */
+const statusText = (value: unknown) => {
+  const raw = String(value ?? '');
+  return `${statusOf(raw)}${raw.includes('*') ? '*' : ''}`;
+};
 
 function border(style: 'thin' | 'medium' | 'double' = 'thin', color = THEME.border) {
   const side = { style, color: { argb: color } };
@@ -150,7 +157,8 @@ function buildSheet(wb: ExcelJS.Workbook, opts: WorkbookOptions) {
   for (const row of opts.rows) {
     const r = ws.getRow(rowIndex);
     columns.forEach((c, i) => {
-      const value = row[c.key] ?? '';
+      const rawValue = row[c.key] ?? '';
+      const value = isStatusColumn(c.key) ? statusText(rawValue) : rawValue;
       const cell = r.getCell(i + 1);
       cell.value = value as any;
       cell.font = { size: 9.5, name: 'Calibri', color: { argb: THEME.ink } };
@@ -343,6 +351,7 @@ export function pdfBuffer(opts: PdfOptions): Promise<Buffer> {
           const v = row[c.key];
           if (v === null || v === undefined) return '';
           if (v instanceof Date) return v.toISOString().slice(0, 16).replace('T', ' ');
+          if (isStatusColumn(c.key)) return statusText(v);
           return String(v);
         });
         doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(6.7);

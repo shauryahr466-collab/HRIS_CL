@@ -7,6 +7,10 @@ import { Button, Field, Input, Modal, useToast } from './ui';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Employees from './pages/Employees';
+import EmployeeDetail from './pages/EmployeeDetail';
+import Contractors from './pages/Contractors';
+import ContractorDetail from './pages/ContractorDetail';
+import ContractorRules from './pages/ContractorRules';
 import Devices from './pages/Devices';
 import Biometric from './pages/Biometric';
 import Processing from './pages/Processing';
@@ -58,6 +62,8 @@ const NAV: NavGroup[] = [
   {
     label: 'Human Resources',
     items: [
+      { to: '/contractors', label: 'Contractor Master', module: 'contractors', icon: '🏢' },
+      { to: '/contractor-rules', label: 'Contractor Rules', module: 'contractors', icon: '📋' },
       { to: '/employees', label: 'Employee Master', module: 'employees', icon: '👤' },
       { to: '/shifts', label: 'Shift Master', module: 'shifts', icon: '🕘' },
       { to: '/roster', label: 'Shift Roster', module: 'roster', icon: '📅' },
@@ -312,7 +318,11 @@ function Shell() {
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route path="/dashboard" element={<RequireModule module="dashboard"><Dashboard /></RequireModule>} />
+            <Route path="/contractors" element={<RequireModule module="contractors"><Contractors /></RequireModule>} />
+            <Route path="/contractors/:id" element={<RequireModule module="contractors"><ContractorDetail /></RequireModule>} />
+            <Route path="/contractor-rules" element={<RequireModule module="contractors"><ContractorRules /></RequireModule>} />
             <Route path="/employees" element={<RequireModule module="employees"><Employees /></RequireModule>} />
+            <Route path="/employees/:id" element={<RequireModule module="employees"><EmployeeDetail /></RequireModule>} />
             <Route path="/devices" element={<RequireModule module="devices"><Devices /></RequireModule>} />
             <Route path="/biometric" element={<RequireModule module="biometric"><Biometric /></RequireModule>} />
             <Route path="/processing" element={<RequireModule module="processing"><Processing /></RequireModule>} />

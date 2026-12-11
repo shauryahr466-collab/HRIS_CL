@@ -7,16 +7,12 @@ import { BS_MONTHS, bsMonthLabel, bsMonthName, currentBsYearMonth } from '../bs'
 
 const TOTALS: Array<[string, string]> = [
   ['P', 'P'],
-  ['PWO', 'PWO'],
-  ['P+OT', 'P+OT'],
-  ['PPH', 'PPH'],
   ['A', 'A'],
+  ['H', 'H'],
   ['WO', 'WO'],
   ['PH', 'PH'],
   ['L', 'L'],
-  ['MI', 'MI'],
-  ['MD', 'MD'],
-  ['SPF', 'SPF'],
+  ['FP', 'FP'],
 ];
 
 export default function Muster() {
@@ -139,11 +135,11 @@ export default function Muster() {
           <div className="grid grid-stats">
             <StatCard label="Employees" value={data.rows.length} tone="blue" />
             <StatCard label="Present (P)" value={totals.P ?? 0} tone="green" />
-            <StatCard label="Present + OT" value={totals['P+OT'] ?? 0} tone="teal" />
+            <StatCard label="Half Day (H)" value={totals.H ?? 0} tone="amber" />
             <StatCard label="Absent (A)" value={totals.A ?? 0} tone="red" />
             <StatCard label="Weekly Off (WO)" value={totals.WO ?? 0} tone="slate" />
-            <StatCard label="Miss In / Miss Out" value={`${totals.MI ?? 0} / ${totals.MD ?? 0}`} tone="amber" />
-            <StatCard label="Single Punch (SPF)" value={totals.SPF ?? 0} tone="orange" />
+            <StatCard label="Leave (L)" value={totals.L ?? 0} tone="blue" />
+            <StatCard label="Force Present (FP)" value={totals.FP ?? 0} tone="orange" />
             <StatCard label="Total OT" value={hours(data.totals.otMinutes)} tone="teal" />
             <StatCard label="Paid Days" value={data.totals.paidDays} tone="green" />
           </div>

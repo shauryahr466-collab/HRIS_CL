@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, download, qs, hours } from '../api';
 import { useDebounced, useFetch } from '../hooks';
 import { useAuth } from '../auth';
@@ -13,7 +13,24 @@ interface EmployeeRow {
   id: number;
   emp_code: string;
   biometric_id: string | null;
+  biometric_device_id: number | null;
+  device_name: string | null;
+  device_serial: string | null;
   name: string;
+  father_name: string | null;
+  contractor_id: number | null;
+  contractor_name: string | null;
+  contractor_code: string | null;
+  work_location: string | null;
+  skill_category: string | null;
+  id_document_type: string | null;
+  id_number: string | null;
+  bank_account: string | null;
+  pf_number: string | null;
+  esi_number: string | null;
+  daily_wage_rate: number;
+  verification_status: string;
+  verification_remarks: string | null;
   department: string | null;
   branch: string | null;
   designation: string | null;
@@ -39,8 +56,10 @@ interface EmployeeRow {
 }
 
 const emptyForm = {
-  empCode: '', name: '', biometricId: '', departmentId: '', branchId: '', shiftId: '', section: '', designation: '',
-  grade: '', category: 'Permanent', status: 'active', doj: '', dol: '', supervisorId: '', hodId: '', phone: '', email: '',
+  empCode: '', name: '', fatherName: '', biometricId: '', biometricDeviceId: '', contractorId: '',
+  workLocation: '', skillCategory: '', idDocumentType: '', idNumber: '', bankAccount: '', pfNumber: '', esiNumber: '',
+  dailyWageRate: '', departmentId: '', shiftId: '', section: '', designation: '',
+  grade: '', category: 'Contract', status: 'active', doj: '', dol: '', supervisorId: '', hodId: '', phone: '', email: '',
   address: '', remarks: '',
 };
 
@@ -55,6 +74,11 @@ interface MasterOption { id: number; code: string; name: string; is_active: numb
 type EmployeeOptions = {
   departments: any[];
   branches: any[];
+  contractors: any[];
+  devices: any[];
+  workLocations: string[];
+  skillCategories: string[];
+  idDocumentTypes: string[];
   designations: MasterOption[];
   grades: MasterOption[];
   categories: MasterOption[];
@@ -66,29 +90,37 @@ type EmployeeOptions = {
 const masterLabel = (row: MasterOption) => `${row.name}${row.is_active ? '' : ' (inactive)'}`;
 
 const STEPS: StepDef[] = [
-  { key: 'identity', label: 'Identity', hint: 'Employee code, name and device ID.' },
-  { key: 'posting', label: 'Posting', hint: 'Department, branch, section and role.' },
+  { key: 'identity', label: 'Identity', hint: 'Name, father, ID document and biometric device.' },
+  { key: 'posting', label: 'Contractor', hint: 'Contractor, work location, department and skill.' },
+  { key: 'employment', label: 'Employment', hint: 'Joining, leaving, status and wage.' },
+  { key: 'bank', label: 'Bank & PF', hint: 'Bank account, PF and ESI numbers.' },
   { key: 'reporting', label: 'Reporting', hint: 'Supervisor and HOD.' },
-  { key: 'employment', label: 'Employment', hint: 'Joining, leaving and status.' },
   { key: 'contact', label: 'Contact', hint: 'Phone, email, address and remarks.' },
 ];
 
 const LAYOUT: SectionDef[] = [
-  { key: 's1', step: 'identity', title: 'Who this employee is', hint: 'The code is the payroll identity; the biometric ID must match the ID enrolled on the ZKTeco device.', rows: [
-    { name: 'empCode', width: 4 }, { name: 'name', width: 8 }, { name: 'biometricId', width: 6 },
+  { key: 's1', step: 'identity', title: 'Who this employee is', hint: 'The biometric ID must match the ID enrolled on the selected ZKTeco device.', rows: [
+    { name: 'empCode', width: 4 }, { name: 'name', width: 8 }, { name: 'fatherName', width: 6 },
+    { name: 'idDocumentType', width: 4 }, { name: 'idNumber', width: 6 },
+    { name: 'biometricDeviceId', width: 6 }, { name: 'biometricId', width: 6 },
   ]},
-  { key: 's2', step: 'posting', title: 'Where they work', hint: null, rows: [
-    { name: 'departmentId', width: 6 }, { name: 'branchId', width: 6 },
-    { name: 'section', width: 4 }, { name: 'designation', width: 8 },
-    { name: 'grade', width: 4 }, { name: 'category', width: 4 }, { name: 'shiftId', width: 4 },
+  { key: 's2', step: 'posting', title: 'Contractor and posting', hint: null, rows: [
+    { name: 'contractorId', width: 6 }, { name: 'workLocation', width: 4 },
+    { name: 'departmentId', width: 6 }, { name: 'designation', width: 6 },
+    { name: 'skillCategory', width: 4 }, { name: 'shiftId', width: 4 },
+    { name: 'section', width: 4 }, { name: 'grade', width: 4 }, { name: 'category', width: 4 },
   ]},
-  { key: 's3', step: 'reporting', title: 'Reporting line', hint: null, rows: [
+  { key: 's3', step: 'employment', title: 'Joining, status and wage', hint: null, rows: [
+    { name: 'status', width: 4 }, { name: 'doj', width: 4 }, { name: 'dol', width: 4, showIf: 'status=separated' },
+    { name: 'dailyWageRate', width: 4 },
+  ]},
+  { key: 's4', step: 'bank', title: 'Bank and statutory numbers', hint: 'Stored in full as required. Hide these fields from selected users in the permissions step.', rows: [
+    { name: 'bankAccount', width: 6 }, { name: 'pfNumber', width: 6 }, { name: 'esiNumber', width: 6 },
+  ]},
+  { key: 's5', step: 'reporting', title: 'Reporting line', hint: null, rows: [
     { name: 'supervisorId', width: 6 }, { name: 'hodId', width: 6 },
   ]},
-  { key: 's4', step: 'employment', title: 'Joining & status', hint: null, rows: [
-    { name: 'status', width: 4 }, { name: 'doj', width: 4 }, { name: 'dol', width: 4, showIf: 'status=separated' },
-  ]},
-  { key: 's5', step: 'contact', title: 'Contact & notes', hint: null, rows: [
+  { key: 's6', step: 'contact', title: 'Contact & notes', hint: null, rows: [
     { name: 'phone', width: 4 }, { name: 'email', width: 8 }, { name: 'address', width: 12 }, { name: 'remarks', width: 12 },
   ]},
 ];
@@ -102,7 +134,18 @@ function renderField(name: string, form: any, update: (patch: any) => void, opts
   switch (name) {
     case 'empCode': return <Field label="Employee Code" required><Input value={form.empCode} onChange={(e) => update({ empCode: e.target.value })} /></Field>;
     case 'name': return <Field label="Full Name" required><Input value={form.name} onChange={(e) => update({ name: e.target.value })} /></Field>;
-    case 'biometricId': return <Field label="Biometric / Device ID" hint="Must match the ID enrolled on the ZKTeco device"><Input value={form.biometricId} onChange={(e) => update({ biometricId: e.target.value })} /></Field>;
+    case 'fatherName': return <Field label="Father's Name"><Input value={form.fatherName} onChange={(e) => update({ fatherName: e.target.value })} /></Field>;
+    case 'contractorId': return <Field label="Contractor" required><Select value={form.contractorId} onChange={(e) => update({ contractorId: e.target.value })}><option value="">—</option>{opts.contractors.map((c: any) => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}</Select></Field>;
+    case 'workLocation': return <Field label="Work Location" required><Select value={form.workLocation} onChange={(e) => update({ workLocation: e.target.value })}><option value="">—</option>{opts.workLocations.map((w) => <option key={w} value={w}>{w}</option>)}</Select></Field>;
+    case 'skillCategory': return <Field label="Skill Category" required><Select value={form.skillCategory} onChange={(e) => update({ skillCategory: e.target.value })}><option value="">—</option>{opts.skillCategories.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>;
+    case 'idDocumentType': return <Field label="ID Document Type" required><Select value={form.idDocumentType} onChange={(e) => update({ idDocumentType: e.target.value })}><option value="">—</option>{opts.idDocumentTypes.map((t) => <option key={t} value={t}>{t}</option>)}</Select></Field>;
+    case 'idNumber': return <Field label="ID Number" required hint="Stored in full, exactly as on the card"><Input value={form.idNumber} onChange={(e) => update({ idNumber: e.target.value })} /></Field>;
+    case 'bankAccount': return <Field label="Bank Account"><Input value={form.bankAccount} onChange={(e) => update({ bankAccount: e.target.value })} /></Field>;
+    case 'pfNumber': return <Field label="PF Number"><Input value={form.pfNumber} onChange={(e) => update({ pfNumber: e.target.value })} /></Field>;
+    case 'esiNumber': return <Field label="ESI Number"><Input value={form.esiNumber} onChange={(e) => update({ esiNumber: e.target.value })} /></Field>;
+    case 'dailyWageRate': return <Field label="Daily Wage Rate (NPR)"><Input type="number" min="0" step="0.01" value={form.dailyWageRate} onChange={(e) => update({ dailyWageRate: e.target.value })} /></Field>;
+    case 'biometricDeviceId': return <Field label="Biometric Device" hint="One device per employee"><Select value={form.biometricDeviceId} onChange={(e) => update({ biometricDeviceId: e.target.value })}><option value="">—</option>{opts.devices.map((d: any) => <option key={d.id} value={d.id}>{d.name}{d.serial_number ? ` · ${d.serial_number}` : ''}{d.is_enabled ? '' : ' (disabled)'}</option>)}</Select></Field>;
+    case 'biometricId': return <Field label="Biometric / Device ID" hint="Must match the ID enrolled on the selected ZKTeco device"><Input value={form.biometricId} onChange={(e) => update({ biometricId: e.target.value })} /></Field>;
     case 'departmentId': return <Field label="Department"><Select value={form.departmentId} onChange={(e) => update({ departmentId: e.target.value })}><option value="">—</option>{opts.departments.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>;
     case 'branchId': return <Field label="Branch / Location"><Select value={form.branchId} onChange={(e) => update({ branchId: e.target.value })}><option value="">—</option>{opts.branches.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>;
     case 'section': return <Field label="Section"><Input value={form.section} onChange={(e) => update({ section: e.target.value })} /></Field>;
@@ -142,12 +185,15 @@ function renderField(name: string, form: any, update: (patch: any) => void, opts
 export default function Employees() {
   const toast = useToast();
   const { has } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const debounced = useDebounced(search);
+  const [contractorId, setContractorId] = useState('');
+  const [workLocation, setWorkLocation] = useState('');
   const [departmentId, setDepartmentId] = useState('');
-  const [branchId, setBranchId] = useState('');
-  const [shiftId, setShiftId] = useState('');
   const [status, setStatus] = useState('');
+  const [verificationStatus, setVerificationStatus] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 25;
   const [formOpen, setFormOpen] = useState(false);
@@ -160,8 +206,8 @@ export default function Employees() {
 
   const meta = useFetch<any>('/employees/options');
   const path = useMemo(
-    () => `/employees${qs({ search: debounced, departmentId, branchId, shiftId, status, page, pageSize })}`,
-    [debounced, departmentId, branchId, shiftId, status, page],
+    () => `/employees${qs({ search: debounced, contractorId, workLocation, departmentId, status, verificationStatus, page, pageSize })}`,
+    [debounced, contractorId, workLocation, departmentId, status, verificationStatus, page],
   );
   const { data, loading, reload } = useFetch<any>(path);
   const detail = useFetch<any>(detailId ? `/employees/${detailId}` : null, [detailId]);
@@ -171,7 +217,22 @@ export default function Employees() {
   const [docTitle, setDocTitle] = useState('');
   const [docBusy, setDocBusy] = useState(false);
 
-  useEffect(() => setPage(1), [debounced, departmentId, branchId, shiftId, status]);
+  useEffect(() => setPage(1), [debounced, contractorId, workLocation, departmentId, status, verificationStatus]);
+
+  // The contractor detail page links here with ?edit=<id>.
+  useEffect(() => {
+    const editId = searchParams.get('edit');
+    if (!editId) return;
+    api.get(`/employees/${editId}`)
+      .then((r: any) => {
+        openEdit(r.employee);
+        const next = new URLSearchParams(searchParams);
+        next.delete('edit');
+        setSearchParams(next, { replace: true });
+      })
+      .catch(() => toast.error('Employee not found'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   function openCreate() {
     setEditing(null);
@@ -184,14 +245,24 @@ export default function Employees() {
     setForm({
       empCode: emp.emp_code,
       name: emp.name,
+      fatherName: emp.father_name ?? '',
       biometricId: emp.biometric_id ?? '',
+      biometricDeviceId: emp.biometric_device_id ?? '',
+      contractorId: emp.contractor_id ?? '',
+      workLocation: emp.work_location ?? '',
+      skillCategory: emp.skill_category ?? '',
+      idDocumentType: emp.id_document_type ?? '',
+      idNumber: emp.id_number ?? '',
+      bankAccount: emp.bank_account ?? '',
+      pfNumber: emp.pf_number ?? '',
+      esiNumber: emp.esi_number ?? '',
+      dailyWageRate: emp.daily_wage_rate ?? '',
       departmentId: emp.department_id ?? '',
-      branchId: emp.branch_id ?? '',
       shiftId: emp.shift_id ?? '',
       section: emp.section ?? '',
       designation: emp.designation ?? '',
       grade: emp.grade ?? '',
-      category: emp.category ?? 'Permanent',
+      category: emp.category ?? 'Contract',
       status: emp.status ?? 'active',
       doj: emp.doj ?? '',
       dol: emp.dol ?? '',
@@ -304,20 +375,21 @@ export default function Employees() {
 
   const columns: Column<EmployeeRow>[] = [
     { key: 'emp_code', header: 'Code', width: 90 },
-    { key: 'biometric_id', header: 'Biometric', width: 85, render: (r) => r.biometric_id || <span className="badge tone-amber">unmapped</span> },
-    { key: 'name', header: 'Employee Name', render: (r) => <strong>{r.name}</strong> },
+    { key: 'name', header: 'Employee Name', render: (r) => <Link to={`/employees/${r.id}`} onClick={(e) => e.stopPropagation()}><strong>{r.name}</strong></Link> },
+    { key: 'contractor_name', header: 'Contractor', render: (r) => r.contractor_id ? <Link to={`/contractors/${r.contractor_id}`} onClick={(e) => e.stopPropagation()}>{r.contractor_name}</Link> : <span className="muted">—</span> },
+    { key: 'work_location', header: 'Location', render: (r) => r.work_location || <span className="badge tone-amber">not set</span> },
     { key: 'department', header: 'Department' },
     { key: 'designation', header: 'Designation' },
-    { key: 'shift', header: 'Shift' },
-    { key: 'category', header: 'Category' },
+    { key: 'skill_category', header: 'Skill' },
+    { key: 'biometric_id', header: 'Biometric', width: 95, render: (r) => r.biometric_id ? <span>{r.biometric_id}<br /><span className="small muted">{r.device_name || 'no device'}</span></span> : <span className="badge tone-amber">unmapped</span> },
+    { key: 'verification_status', header: 'Verification', render: (r) => <span className={`badge tone-${r.verification_status === 'verified' ? 'green' : r.verification_status === 'rejected' ? 'red' : 'amber'}`}>{r.verification_status}</span> },
     { key: 'status', header: 'Status', render: (r) => <span className={`badge tone-${r.status === 'active' ? 'green' : r.status === 'separated' ? 'red' : 'slate'}`}>{r.status}</span> },
-    { key: 'attendance_days', header: 'Days', align: 'right', sortValue: (r) => r.attendance_days },
     {
       key: 'actions',
       header: '',
       render: (r) => (
         <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
-          <Button size="sm" onClick={(e) => { e.stopPropagation(); setDetailId(r.id); }}>View</Button>
+          <Button size="sm" onClick={(e) => { e.stopPropagation(); navigate(`/employees/${r.id}`); }}>View</Button>
           {has('employees', 'edit') ? <Button size="sm" variant="ghost" onClick={(e) => { e.stopPropagation(); openEdit(r); }}>Edit</Button> : null}
         </div>
       ),
@@ -327,6 +399,11 @@ export default function Employees() {
   const options: EmployeeOptions = {
     departments: meta.data?.departments ?? [],
     branches: meta.data?.branches ?? [],
+    contractors: meta.data?.contractors ?? [],
+    devices: meta.data?.devices ?? [],
+    workLocations: meta.data?.workLocations ?? [],
+    skillCategories: meta.data?.skillCategories ?? [],
+    idDocumentTypes: meta.data?.idDocumentTypes ?? [],
     designations: meta.data?.designations ?? [],
     grades: meta.data?.grades ?? [],
     categories: meta.data?.categories ?? [],
@@ -345,7 +422,7 @@ export default function Employees() {
         subtitle="Central employee register with biometric mapping, department transfers and separation history."
         actions={
           <>
-            <Button onClick={() => download(`/export/employees${qs({ status, departmentId })}`, 'employees.xlsx')}>Export Excel</Button>
+            <Button onClick={() => download(`/export/employees${qs({ status, departmentId, contractorId, workLocation, verificationStatus })}`, 'employees.xlsx')}>Export Excel</Button>
             <Link className="btn" to="/import-export?kind=employees">Import from Excel</Link>
             {has('employees', 'create') ? <Button variant="primary" onClick={openCreate}>+ New Employee</Button> : null}
           </>
@@ -358,6 +435,7 @@ export default function Employees() {
         <div className="stat-card tone-slate"><div className="stat-label">Inactive</div><div className="stat-value">{data?.summary?.inactive ?? 0}</div></div>
         <div className="stat-card tone-red"><div className="stat-label">Separated</div><div className="stat-value">{data?.summary?.separated ?? 0}</div></div>
         <div className="stat-card tone-amber"><div className="stat-label">Biometric Not Mapped</div><div className="stat-value">{data?.summary?.unmapped ?? 0}</div></div>
+        <div className="stat-card tone-amber"><div className="stat-label">Pending Verification</div><div className="stat-value">{data?.summary?.pending_verification ?? 0}</div></div>
       </div>
 
       <div className="filters">
@@ -373,17 +451,18 @@ export default function Employees() {
           </Select>
         </label>
         <label className="field">
-          <span className="field-label">Branch</span>
-          <Select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
+          <span className="field-label">Contractor</span>
+          <Select value={contractorId} onChange={(e) => setContractorId(e.target.value)}>
             <option value="">All</option>
-            {(meta.data?.branches ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            {(meta.data?.contractors ?? []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
         </label>
         <label className="field">
-          <span className="field-label">Shift</span>
-          <Select value={shiftId} onChange={(e) => setShiftId(e.target.value)}>
+          <span className="field-label">Work Location</span>
+          <Select value={workLocation} onChange={(e) => setWorkLocation(e.target.value)}>
             <option value="">All</option>
-            {(meta.data?.shifts ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            <option value="Factory">Factory</option>
+            <option value="Mines">Mines</option>
           </Select>
         </label>
         <label className="field">
@@ -393,10 +472,19 @@ export default function Employees() {
             {(meta.data?.statuses ?? []).map((s: MasterOption) => <option key={s.id} value={s.code}>{s.name}</option>)}
           </Select>
         </label>
+        <label className="field">
+          <span className="field-label">Verification</span>
+          <Select value={verificationStatus} onChange={(e) => setVerificationStatus(e.target.value)}>
+            <option value="">All</option>
+            <option value="pending">Pending</option>
+            <option value="verified">Verified</option>
+            <option value="rejected">Rejected</option>
+          </Select>
+        </label>
       </div>
 
       <Card pad={false}>
-        <DataTable columns={columns} rows={data?.rows ?? []} loading={loading} onRowClick={(r) => setDetailId(r.id)} empty="No employees match the current filters" />
+        <DataTable columns={columns} rows={data?.rows ?? []} loading={loading} onRowClick={(r) => navigate(`/employees/${r.id}`)} empty="No employees match the current filters" />
         <div style={{ padding: '0 12px' }}>
           <Pagination page={data?.page ?? 1} pageSize={data?.pageSize ?? pageSize} total={data?.total ?? 0} onPage={setPage} />
         </div>

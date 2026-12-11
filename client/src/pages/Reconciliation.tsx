@@ -6,6 +6,7 @@ import {
   Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StageBadge, StatCard, StatusBadge, TextArea, useToast,
 } from '../ui';
 import { bsDateShort, dualDateTime } from '../bs';
+import { displayCode } from '../attendanceCodes';
 
 const APPROVAL_STAGES = [
   { label: 'Supervisor', nameKey: 'supervisor_name', atKey: 'supervisor_at' },
@@ -81,7 +82,7 @@ export default function Reconciliation() {
   function openDetail(row: any) {
     setDetail(row);
     setCorrection({
-      statusCode: row.status_code,
+      statusCode: displayCode(row.status_code),
       firstIn: row.first_in ? row.first_in.slice(11, 16) : '',
       lastOut: row.last_out ? row.last_out.slice(11, 16) : '',
       otMinutes: row.ot_minutes,

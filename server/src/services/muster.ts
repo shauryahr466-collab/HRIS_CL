@@ -1,4 +1,5 @@
 import { all, get } from '../db';
+import { codeInfo, displayCode, OFFICIAL_CODES } from '../lib/attendanceCodes';
 import { employeeScope } from '../lib/scope';
 import { diffDays, monthRange } from '../lib/dates';
 import type { AuthUser } from '../types';
@@ -159,34 +160,37 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
       remarks: '',
     };
     for (const a of byEmp.get(e.id) ?? []) {
-      const code = codes.get(a.status_code);
-      if (!code) continue;
+      const stored = codes.get(a.status_code);
+      // The stored code is never rewritten. All display uses the official
+      // seven codes through the one shared alias map.
+      const shown = displayCode(a.status_code);
+      const info = codeInfo(a.status_code);
       row.days[a.work_date] = {
-        code: a.status_code,
-        name: code.name,
-        color: code.color,
-        paidFactor: Number(code.paid_factor ?? 1),
-        isPresent: code.is_present,
+        code: shown,
+        name: info.name,
+        color: info.color,
+        paidFactor: Number(stored?.paid_factor ?? 1),
+        isPresent: Number(stored?.is_present ?? 0),
         late: a.late_minutes > 0,
         early: a.early_minutes > 0,
         ot: a.ot_minutes,
       };
       row.totals.markedDays++;
-      row.totals.counts[a.status_code] = (row.totals.counts[a.status_code] ?? 0) + 1;
-      row.totals.paidDays += Number(code.paid_factor ?? 0);
+      row.totals.counts[shown] = (row.totals.counts[shown] ?? 0) + 1;
+      row.totals.paidDays += Number(stored?.paid_factor ?? 0);
       row.totals.otMinutes += a.ot_minutes;
       row.totals.workedMinutes += a.worked_minutes;
       if (a.late_minutes > 0) row.totals.lateDays++;
       if (a.early_minutes > 0) row.totals.earlyDays++;
-      if (code.category === 'present' && a.status_code === 'HD') row.totals.halfDay++;
-      else if (code.is_present) row.totals.present++;
-      if (a.status_code === 'A') row.totals.absent++;
-      if (a.status_code === 'WO') row.totals.weeklyOff++;
-      if (a.status_code === 'PH') row.totals.holiday++;
-      if (a.status_code === 'PL') row.totals.paidLeave++;
+      if (shown === 'H') row.totals.halfDay++;
+      else if (stored?.is_present) row.totals.present++;
+      if (shown === 'A') row.totals.absent++;
+      if (shown === 'WO') row.totals.weeklyOff++;
+      if (shown === 'PH') row.totals.holiday++;
+      if (shown === 'L') row.totals.paidLeave++;
       if (a.status_code === 'UL') row.totals.unpaidLeave++;
       if (a.status_code === 'MP') row.totals.missingPunch++;
-      if (a.status_code === 'FA') row.totals.forceAttendance++;
+      if (shown === 'FP') row.totals.forceAttendance++;
     }
     row.totals.paidDays = Math.round(row.totals.paidDays * 100) / 100;
     return row;
@@ -209,7 +213,7 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
     days,
     rows,
     totals,
-    codes: [...codes.values()],
+    codes: OFFICIAL_CODES,
     signatories: (() => {
       const s = get<{ value: string }>("SELECT value FROM settings WHERE key = 'muster_signatories'");
       try {

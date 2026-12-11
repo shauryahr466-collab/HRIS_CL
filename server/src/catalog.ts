@@ -8,6 +8,7 @@ export interface ModuleDef {
 export const MODULES: ModuleDef[] = [
   { key: 'dashboard', name: 'Dashboard', sort: 1 },
   { key: 'employees', name: 'Employee Master', sort: 2 },
+  { key: 'contractors', name: 'Contractor Master', sort: 21 },
   { key: 'devices', name: 'ZKTeco Device Management', sort: 3 },
   { key: 'biometric', name: 'Biometric Attendance', sort: 4 },
   { key: 'processing', name: 'Attendance Processing', sort: 5 },
@@ -48,7 +49,8 @@ export type Action = (typeof ACTIONS)[number];
 
 const ACTIONS_BY_MODULE: Record<string, Action[]> = {
   dashboard: ['view'],
-  employees: ['view', 'create', 'edit', 'delete', 'import', 'export'],
+  employees: ['view', 'create', 'edit', 'delete', 'import', 'export', 'approve'],
+  contractors: ['view', 'create', 'edit', 'delete', 'export'],
   devices: ['view', 'create', 'edit', 'delete', 'configure'],
   biometric: ['view', 'import', 'export', 'delete'],
   processing: ['view', 'edit', 'configure'],
@@ -85,7 +87,8 @@ export interface SeedRole {
 
 const hrAdminModules: Record<string, Action[]> = {
   dashboard: ['view'],
-  employees: ['view', 'create', 'edit', 'delete', 'import', 'export'],
+  employees: ['view', 'create', 'edit', 'delete', 'import', 'export', 'approve'],
+  contractors: ['view', 'create', 'edit', 'delete', 'export'],
   devices: ['view', 'create', 'edit', 'delete', 'configure'],
   biometric: ['view', 'import', 'export', 'delete'],
   processing: ['view', 'edit', 'configure'],
@@ -107,7 +110,8 @@ const hrAdminModules: Record<string, Action[]> = {
 
 const hrOfficerModules: Record<string, Action[]> = {
   dashboard: ['view'],
-  employees: ['view', 'create', 'edit', 'import', 'export'],
+  employees: ['view', 'create', 'edit', 'import', 'export', 'approve'],
+  contractors: ['view'],
   biometric: ['view', 'export'],
   processing: ['view'],
   reconciliation: ['view', 'edit', 'import', 'export'],
@@ -209,6 +213,7 @@ export const SEED_ROLES: SeedRole[] = [
     dataScope: 'all',
     permissions: {
       dashboard: ['view'],
+      contractors: ['view'],
       muster: ['view', 'export'],
       reports: ['view', 'export'],
       late_early: ['view'],
@@ -234,23 +239,28 @@ export const SEED_ROLES: SeedRole[] = [
  * OD/FD/FA/HD/UL remain available for other HR cases. All codes are configurable.
  */
 export const SEED_ATTENDANCE_CODES = [
+  // The seven official codes shown everywhere.
   { code: 'P', name: 'Present', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#16a34a', sort: 1 },
-  { code: 'PWO', name: 'Present in Weekly Off', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0d9488', sort: 2 },
-  { code: 'P+OT', name: 'Present + Overtime', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0f766e', sort: 3 },
-  { code: 'PPH', name: 'Present in Public Holiday', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#7c3aed', sort: 4 },
-  { code: 'A', name: 'Absent', category: 'absent', is_present: 0, is_paid: 0, paid_factor: 0, color: '#dc2626', sort: 5 },
-  { code: 'WO', name: 'Weekly Off', category: 'off', is_present: 0, is_paid: 1, paid_factor: 1, color: '#64748b', sort: 6 },
-  { code: 'PH', name: 'Public Holiday', category: 'holiday', is_present: 0, is_paid: 1, paid_factor: 1, color: '#9333ea', sort: 7 },
-  { code: 'L', name: 'Approved Leave', category: 'leave', is_present: 0, is_paid: 1, paid_factor: 1, color: '#2563eb', sort: 8 },
-  { code: 'UL', name: 'Unpaid Leave', category: 'leave', is_present: 0, is_paid: 0, paid_factor: 0, color: '#b45309', sort: 9 },
-  { code: 'MI', name: 'Miss In', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#ea580c', sort: 10 },
-  { code: 'MD', name: 'Miss Out', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#f97316', sort: 11 },
-  { code: 'SPF', name: 'Single Punch', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#c2410c', sort: 12 },
-  { code: 'REVIEW', name: 'Requires HR Verification', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#b91c1c', sort: 13 },
-  { code: 'OD', name: 'Official Duty', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0891b2', sort: 14 },
-  { code: 'FD', name: 'Field Duty', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#059669', sort: 15 },
-  { code: 'FA', name: 'Approved Force Attendance', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#c026d3', sort: 16 },
-  { code: 'HD', name: 'Half Day', category: 'present', is_present: 1, is_paid: 1, paid_factor: 0.5, color: '#ca8a04', sort: 17 },
+  { code: 'A', name: 'Absent', category: 'absent', is_present: 0, is_paid: 0, paid_factor: 0, color: '#dc2626', sort: 2 },
+  { code: 'H', name: 'Half Day', category: 'present', is_present: 1, is_paid: 1, paid_factor: 0.5, color: '#ca8a04', sort: 3 },
+  { code: 'WO', name: 'Weekly Off', category: 'off', is_present: 0, is_paid: 1, paid_factor: 1, color: '#64748b', sort: 4 },
+  { code: 'PH', name: 'Paid Holiday', category: 'holiday', is_present: 0, is_paid: 1, paid_factor: 1, color: '#9333ea', sort: 5 },
+  { code: 'L', name: 'Leave', category: 'leave', is_present: 0, is_paid: 1, paid_factor: 1, color: '#2563eb', sort: 6 },
+  { code: 'FP', name: 'Force Present', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#c026d3', sort: 7 },
+  // Older stored values stay in the table for pay factors and joins, but are
+  // inactive. shared/attendanceCodes.json shows them as the official code.
+  { code: 'PWO', name: 'Present in Weekly Off', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0d9488', sort: 8, is_active: 0 },
+  { code: 'P+OT', name: 'Present + Overtime', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0f766e', sort: 9, is_active: 0 },
+  { code: 'PPH', name: 'Present in Public Holiday', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#7c3aed', sort: 10, is_active: 0 },
+  { code: 'UL', name: 'Unpaid Leave', category: 'leave', is_present: 0, is_paid: 0, paid_factor: 0, color: '#b45309', sort: 11, is_active: 0 },
+  { code: 'MI', name: 'Miss In', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#ea580c', sort: 12, is_active: 0 },
+  { code: 'MD', name: 'Miss Out', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#f97316', sort: 13, is_active: 0 },
+  { code: 'SPF', name: 'Single Punch', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#c2410c', sort: 14, is_active: 0 },
+  { code: 'REVIEW', name: 'Requires HR Verification', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#b91c1c', sort: 15, is_active: 0 },
+  { code: 'OD', name: 'Official Duty', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0891b2', sort: 16, is_active: 0 },
+  { code: 'FD', name: 'Field Duty', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#059669', sort: 17, is_active: 0 },
+  { code: 'FA', name: 'Approved Force Attendance', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#c026d3', sort: 18, is_active: 0 },
+  { code: 'HD', name: 'Half Day', category: 'present', is_present: 1, is_paid: 1, paid_factor: 0.5, color: '#ca8a04', sort: 19, is_active: 0 },
 ];
 
 export const DEFAULT_SETTINGS: Record<string, string> = {

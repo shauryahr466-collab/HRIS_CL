@@ -745,4 +745,168 @@ CREATE TABLE employee_documents (
 CREATE INDEX ix_employee_documents_employee ON employee_documents(employee_id);
 `,
   },
+  {
+    id: 11,
+    name: 'contractors',
+    sql: `
+-- The three outsource contractors that supply workers to the plant. A worker
+-- is linked to one contractor in the next step; own staff stay unlinked. Rules
+-- such as present hours, OT and bill components live per contractor in later
+-- migrations, so changing one contractor never changes another.
+CREATE TABLE contractors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  contact_person TEXT,
+  phone TEXT,
+  email TEXT,
+  address TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX ix_contractors_active ON contractors(is_active);
+
+-- Grant the new module to roles that already exist on upgraded databases. New
+-- databases receive the same grants from SEED_ROLES when the roles are created.
+INSERT OR IGNORE INTO modules (key, name, sort_order) VALUES ('contractors', 'Contractor Master', 21);
+INSERT OR IGNORE INTO permissions (module_key, action) VALUES
+  ('contractors', 'view'),
+  ('contractors', 'create'),
+  ('contractors', 'edit'),
+  ('contractors', 'delete'),
+  ('contractors', 'export');
+INSERT OR IGNORE INTO role_modules (role_id, module_key, is_enabled)
+SELECT id, 'contractors', 1 FROM roles;
+INSERT OR IGNORE INTO role_permissions (role_id, module_key, action)
+SELECT r.id, 'contractors', g.action
+  FROM roles r
+  JOIN (
+    SELECT 'HR Administrator' AS role_name, 'view' AS action UNION ALL
+    SELECT 'HR Administrator', 'create' UNION ALL
+    SELECT 'HR Administrator', 'edit' UNION ALL
+    SELECT 'HR Administrator', 'delete' UNION ALL
+    SELECT 'HR Administrator', 'export' UNION ALL
+    SELECT 'HR Officer', 'view' UNION ALL
+    SELECT 'Management Viewer', 'view' UNION ALL
+    SELECT 'Auditor / Read Only', 'view'
+  ) g ON g.role_name = r.name;
+`,
+  },
+  {
+    id: 12,
+    name: 'employee_master_contractor_fields',
+    sql: `
+-- Every worker in this system is a contractor employee. Existing rows are
+-- kept and backfilled where the old data allows it; nothing is dropped or
+-- rewritten. New columns are nullable so old rows stay valid until HR edits
+-- them.
+ALTER TABLE employees ADD COLUMN contractor_id INTEGER REFERENCES contractors(id);
+ALTER TABLE employees ADD COLUMN work_location TEXT;
+ALTER TABLE employees ADD COLUMN skill_category TEXT;
+ALTER TABLE employees ADD COLUMN father_name TEXT;
+ALTER TABLE employees ADD COLUMN id_document_type TEXT;
+ALTER TABLE employees ADD COLUMN id_number TEXT;
+ALTER TABLE employees ADD COLUMN bank_account TEXT;
+ALTER TABLE employees ADD COLUMN pf_number TEXT;
+ALTER TABLE employees ADD COLUMN esi_number TEXT;
+ALTER TABLE employees ADD COLUMN daily_wage_rate REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE employees ADD COLUMN verification_remarks TEXT;
+ALTER TABLE employees ADD COLUMN verified_by INTEGER REFERENCES users(id);
+ALTER TABLE employees ADD COLUMN verified_at TEXT;
+ALTER TABLE employees ADD COLUMN biometric_device_id INTEGER REFERENCES devices(id);
+
+CREATE INDEX ix_employees_contractor ON employees(contractor_id);
+CREATE INDEX ix_employees_work_location ON employees(work_location);
+CREATE INDEX ix_employees_verification ON employees(verification_status);
+
+-- One row per Verify or Reject action, so the full verification history is
+-- kept even when the current status changes again.
+CREATE TABLE employee_verifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  status TEXT NOT NULL,
+  remarks TEXT,
+  user_id INTEGER REFERENCES users(id),
+  username TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX ix_employee_verifications_employee ON employee_verifications(employee_id, created_at);
+
+-- Backfill the new Work Location from the old branch where it is unambiguous.
+-- Head Office rows stay NULL and are shown as "Not set" for HR to correct.
+UPDATE employees
+   SET work_location = (
+     SELECT CASE b.code WHEN 'FAC' THEN 'Factory' WHEN 'MINE' THEN 'Mines' END
+       FROM branches b WHERE b.id = employees.branch_id
+   )
+ WHERE work_location IS NULL;
+
+-- Verification is a separate permission from editing the employee record.
+INSERT OR IGNORE INTO permissions (module_key, action) VALUES ('employees', 'approve');
+INSERT OR IGNORE INTO role_permissions (role_id, module_key, action)
+SELECT r.id, 'employees', 'approve'
+  FROM roles r
+	 WHERE r.name IN ('HR Administrator', 'HR Officer');
+`,
+  },
+  {
+    id: 13,
+    name: 'contractor_rules_and_official_attendance_codes',
+    sql: `
+-- Attendance codes are exactly P, A, H, WO, PH, L and FP. Old codes stay in
+-- the table and in every stored attendance row; they are shown through the
+-- alias map in shared/attendanceCodes.json. Do not rewrite attendance_daily.
+INSERT OR IGNORE INTO attendance_codes (code, name, category, is_present, is_paid, paid_factor, color, sort_order)
+VALUES
+  ('H', 'Half Day', 'present', 1, 1, 0.5, '#ca8a04', 3),
+  ('FP', 'Force Present', 'duty', 1, 1, 1, '#c026d3', 7);
+
+UPDATE attendance_codes SET is_active = 1
+ WHERE code IN ('P', 'A', 'H', 'WO', 'PH', 'L', 'FP');
+UPDATE attendance_codes SET is_active = 0
+ WHERE code NOT IN ('P', 'A', 'H', 'WO', 'PH', 'L', 'FP');
+
+-- One rules record per contractor and work location. 'All' is the fallback
+-- when the contractor has no rule for Factory or Mines. Nothing is calculated
+-- from these values in this step; they are stored for the later bill step.
+CREATE TABLE contractor_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL REFERENCES contractors(id) ON DELETE CASCADE,
+  work_location TEXT NOT NULL DEFAULT 'All' CHECK (work_location IN ('All','Factory','Mines')),
+  attendance_method TEXT NOT NULL DEFAULT 'biometric' CHECK (attendance_method IN ('biometric','sheet','both')),
+  present_min_hours REAL NOT NULL DEFAULT 8,
+  half_day_min_hours REAL NOT NULL DEFAULT 4,
+  grace_minutes INTEGER NOT NULL DEFAULT 15,
+  weekly_off_pay REAL NOT NULL DEFAULT 1,
+  holiday_pay REAL NOT NULL DEFAULT 1,
+  allowed_shift_ids TEXT NOT NULL DEFAULT '[]',
+  ot_allowed INTEGER NOT NULL DEFAULT 1,
+  ot_min_minutes INTEGER NOT NULL DEFAULT 30,
+  ot_rounding INTEGER NOT NULL DEFAULT 15 CHECK (ot_rounding IN (15, 30)),
+  ot_rate REAL NOT NULL DEFAULT 1,
+  monthly_ot_limit_hours REAL NOT NULL DEFAULT 0,
+  wage_basis_json TEXT NOT NULL DEFAULT '{}',
+  bill_components_json TEXT NOT NULL DEFAULT '[]',
+  pf_percent REAL NOT NULL DEFAULT 0,
+  esi_percent REAL NOT NULL DEFAULT 0,
+  bonus_percent REAL NOT NULL DEFAULT 0,
+  service_charge_percent REAL NOT NULL DEFAULT 0,
+  gst_percent REAL NOT NULL DEFAULT 0,
+  pf_on TEXT NOT NULL DEFAULT 'basic' CHECK (pf_on IN ('basic','basic_ot')),
+  esi_on TEXT NOT NULL DEFAULT 'basic' CHECK (esi_on IN ('basic','basic_ot')),
+  bonus_on TEXT NOT NULL DEFAULT 'basic' CHECK (bonus_on IN ('basic','basic_ot')),
+  service_charge_on TEXT NOT NULL DEFAULT 'basic' CHECK (service_charge_on IN ('basic','basic_ot')),
+  gst_on TEXT NOT NULL DEFAULT 'basic' CHECK (gst_on IN ('basic','basic_ot')),
+  leave_paid_json TEXT NOT NULL DEFAULT '[]',
+  created_by INTEGER REFERENCES users(id),
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (contractor_id, work_location)
+);
+CREATE INDEX ix_contractor_rules_contractor ON contractor_rules(contractor_id);
+`,
+  },
 ];

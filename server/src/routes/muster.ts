@@ -6,6 +6,7 @@ import { musterData } from '../services/muster';
 import { sendPdf, sendWorkbook, type ExportColumn } from '../services/export';
 import { audit } from '../lib/audit';
 import { settingsMap } from '../db/seed';
+import { OFFICIAL_CODES, legendText } from '../lib/attendanceCodes';
 
 const router = Router();
 
@@ -83,8 +84,8 @@ function buildExport(req: any) {
     { key: 'shift', header: 'Shift', width: 10 },
   ];
   for (let d = 1; d <= data.days; d++) columns.push({ key: `d${d}`, header: String(d), width: 4, align: 'center' });
-  for (const code of ['P', 'PWO', 'P+OT', 'PPH', 'A', 'WO', 'PH', 'L', 'UL', 'MI', 'MD', 'SPF', 'REVIEW']) {
-    columns.push({ key: `t_${code}`, header: code, width: 6, align: 'center' });
+  for (const c of OFFICIAL_CODES) {
+    columns.push({ key: `t_${c.code}`, header: c.code, width: 6, align: 'center' });
   }
   columns.push(
     { key: 'otHours', header: 'OT Hrs', width: 8 },
@@ -103,8 +104,8 @@ function buildExport(req: any) {
       paidDays: r.totals.paidDays,
       remarks: r.remarks,
     };
-    for (const code of ['P', 'PWO', 'P+OT', 'PPH', 'A', 'WO', 'PH', 'L', 'UL', 'MI', 'MD', 'SPF', 'REVIEW']) {
-      row[`t_${code}`] = r.totals.counts[code] ?? 0;
+    for (const c of OFFICIAL_CODES) {
+      row[`t_${c.code}`] = r.totals.counts[c.code] ?? 0;
     }
     for (let d = 1; d <= data.days; d++) {
       const key = `${data.from.slice(0, 8)}${String(d).padStart(2, '0')}`;
@@ -121,8 +122,8 @@ function buildExport(req: any) {
     otHours: hoursLabel(data.totals.otMinutes),
     paidDays: Math.round(data.totals.paidDays * 100) / 100,
   };
-  for (const code of ['P', 'PWO', 'P+OT', 'PPH', 'A', 'WO', 'PH', 'L', 'UL', 'MI', 'MD', 'SPF', 'REVIEW']) {
-    (totals as any)[`t_${code}`] = data.rows.reduce((a, r) => a + (r.totals.counts[code] ?? 0), 0);
+  for (const c of OFFICIAL_CODES) {
+    (totals as any)[`t_${c.code}`] = data.rows.reduce((a, r) => a + (r.totals.counts[c.code] ?? 0), 0);
   }
   const monthLabel = new Date(filters.year, filters.month - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
   const displayMonth = (filters as any).calendar === 'bs' ? bsYearMonthLabel((filters as any).bsYear, (filters as any).bsMonth) : monthLabel;
@@ -137,7 +138,7 @@ function buildExport(req: any) {
     meta: [
       `Company: ${s.company_name}   Month: ${displayMonth}${(filters as any).calendar === 'bs' ? ' (Bikram Sambat)' : ''}   Days: ${data.days}`,
       `AD period: ${data.from} to ${data.to}   |   BS period: ${formatBsDate(data.from)} to ${formatBsDate(data.to)}`,
-      `Legend: P Present | PWO Present in Weekly Off | P+OT Present + Overtime | PPH Present in Public Holiday | A Absent | WO Weekly Off | PH Public Holiday | L Approved Leave | MI Miss In | MD Miss Out | SPF Single Punch | REVIEW Requires HR Verification | * Late`,
+      `Legend: ${legendText()} | * Late`,
     ],
     signatures: [
       `Prepared By: ${signatories.preparedBy ?? ''} ____________________`,

@@ -104,6 +104,9 @@ Rules:
   P, A, H, WO, PH, L or FP, with a different colour for each.
 - Codes: P = present, A = absent, H = half day, WO = weekly off, PH = paid
   holiday, L = leave, FP = force present.
+- Old stored codes are never rewritten. HD shows as H, FA as FP, PWO and P+OT
+  as P, PPH as PH; MI, MD, SPF and REVIEW show as A; UL shows as L. The one
+  mapping is `shared/attendanceCodes.json`, used by the server and the screen.
 - Clicking a cell opens a popup to change the status and enter IN/OUT. A reason
   is mandatory. Save who changed it and when. Keep the original biometric value
   visible.
@@ -121,7 +124,9 @@ Rules:
 ## 6. Per-contractor rules
 
 Every item below is stored in the database, per contractor, and changing one
-contractor must never change another:
+contractor must never change another. In this step one row may exist per
+contractor and work location (All, Factory, Mines); `All` is the fallback. If
+no rule exists at all, the plant defaults shown on the page apply.
 
 - attendance method (biometric, contractor sheet, or both with comparison)
 - present minimum hours, half-day minimum hours, grace minutes
