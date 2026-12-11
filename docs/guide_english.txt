@@ -1,0 +1,588 @@
+# HR Software Guide — English text
+
+Source: the 22-page PDF "फ्री बफ के लिए एचआर सॉफ्टवेयर गाइड", English extract
+supplied by the HR officer on 2026-12-11 (`guide_english.txt`).
+
+> **Copy note.** The chat tool could not read the original file bytes from disk.
+> This file is the complete **English** requirement text from that extract, in
+> the same order. The Hindi section titles and instructions came out as broken
+> characters in the extract; they are not reproduced. Where a Hindi-only
+> caution carried a requirement, a short English translation is included and
+> marked **(translated)**. Check those lines with the HR officer.
+
+---
+
+## Step 0: Project plan
+
+```
+PROJECT: Outsourced Workforce and Billing Management System for Surya Cement
+Factory.
+CONTEXT:
+I am the HR officer on the client (factory) side. Three outsource contractors
+supply workers: Indra Sarovar Talent Square (also has 30 to 35 workers at the
+mines), Global Security Service, and RA Energy. I must verify every
+contractor employee, reconcile attendance, and cross-check each contractor's
+monthly bill before payment. The system runs inside the office network (LAN).
+My boss and the Security Head must be able to open it from their own
+computers in the browser. Biometric punches are already being read into the
+system and that part must not be broken.
+MODULES (build one at a time, in this order):
+1. Employee Master
+2. Attendance Reconciliation
+3. Shift and OT Management
+4. Users, Roles and HOD Approval
+5. Contractor Bill Verification
+6. Reports and Dashboard
+RULES FOR ALL MODULES:
+- Use one common navigation sidebar on every page with links to all modules.
+- Every employee name, contractor name or bill number shown in any table must
+be clickable and open the related detail page.
+- All modules share the same database. Do not create duplicate employee data.
+- Layout must be clean and simple: sidebar on left, page title on top,
+filters above the table, table below, action buttons on the right.
+- Show clear success and error messages after every save.
+- Make every table searchable, filterable and exportable to Excel.
+- Keep all existing biometric punch reading code unchanged.
+- After each task, tell me what changed and how I can test it.
+Do not build anything yet. First confirm you have understood this plan and
+tell me the technology and folder structure you will use.
+```
+
+---
+
+## Step 1: Employee Master
+
+Build Module 1: Employee Master.
+
+FIELDS: Employee ID, Biometric Device ID, Full Name, Father's Name,
+Contractor (dropdown: Indra Sarovar Talent Square, Global Security Service,
+RA Energy), Work Location (dropdown: Factory, Mines), Department,
+Designation, Skill Category (Skilled, Semi-skilled, Unskilled, Security),
+Date of Joining, Date of Leaving, Aadhaar or ID number, Mobile, Bank account,
+PF number, ESI number, Daily wage rate, Status (Active or Inactive),
+Verification Status (Pending, Verified, Rejected).
+
+PAGES AND FEATURES:
+
+- A list page with a table of all employees, with search, and filters for
+  contractor, location, department, status and verification status.
+- Add employee form and edit employee form.
+- Clicking an employee name opens the employee detail page showing all
+  fields, plus tabs for Attendance, Shifts and OT, and Verification History.
+- A Verify button and a Reject button with a remarks box. Save who verified
+  and when.
+- Import employees from an Excel file, with a preview and error check before
+  saving.
+- Match the Biometric Device ID with the punch data already in the system,
+  and show a warning for any punch ID that has no employee, and any employee
+  with no punch ID.
+- Export the list to Excel.
+
+Follow the project plan rules. Then tell me how to test it.
+
+---
+
+## Step 2: Attendance Reconciliation
+
+Build Module 2: Attendance Reconciliation.
+
+PURPOSE: Compare the biometric punch data with what each contractor claims,
+and let me correct or force attendance where needed.
+
+PAGES AND FEATURES:
+
+- Monthly attendance grid: one row per employee (name is clickable and opens
+  the Employee detail page), one column per day of the month. Each cell shows P
+  (present), A (absent), H (half day), WO (weekly off), PH (paid holiday), L
+  (leave) or FP (force present). Colour each code differently.
+- Filters on top: month, year, contractor, work location, department, and
+  employee name search.
+- Auto-calculation from biometric punches: first IN and last OUT of each day,
+  total hours worked, late coming, early going, and a missing-punch warning
+  when only one punch exists.
+- Rules page where I can set: minimum hours for present, minimum hours for
+  half day, grace minutes, and shift timings.
+- Click on any day cell to open a small popup where I can change the status,
+  enter In and Out time manually, and write a mandatory reason. Save who
+  changed it and when, and keep the original biometric value visible.
+- Force Attendance button: select many employees and many days and mark them
+  FP in one action, with a reason.
+- Mismatch view: show only the days where the biometric result and the manual
+  or contractor claim differ.
+- Contractor claim upload: upload the contractor's own attendance sheet in
+  Excel, compare it with biometric attendance, and show the differences
+  employee by employee.
+- Lock month button: after locking, nobody except me can edit that month.
+  Unlock needs a reason.
+- Monthly summary per employee: total present, absent, half days, weekly
+  offs, leave, force present and payable days.
+- Export the grid and the summary to Excel.
+
+Follow the project plan rules. Then tell me how to test it.
+
+---
+
+## Step 3: Shift and OT Management
+
+Build Module 3: Shift and OT Management.
+
+FEATURES:
+
+- Shift master: create shifts with name, start time, end time, break minutes
+  and whether it crosses midnight. Start with General (08:00 to 17:00), A
+  (06:00 to 14:00), B (14:00 to 22:00) and C (22:00 to 06:00).
+- Shift roster: a grid with employees in rows and dates in columns. I can
+  assign a shift to one employee, to many selected employees, or to a whole
+  contractor or department for a date range. Clicking a cell changes the shift.
+- Weekly off and holiday setup: set weekly off day per employee or
+  department, and a holiday calendar for the factory.
+- OT calculation: for each employee and day, OT hours = worked hours minus
+  shift hours, only when above the minimum OT limit that I can set. Round as
+  per a setting I can choose (nearest 15 minutes or 30 minutes).
+- OT approval: OT stays Pending until approved. I and the HOD can approve or
+  reject single or many rows, with remarks. Show Pending, Approved and Rejected
+  counts at the top.
+- Manual OT entry: add OT for an employee and date with a reason, shown
+  separately as Manual OT.
+- OT limit warning: warn when an employee crosses a monthly OT hour limit
+  that I can set.
+- Monthly OT summary per employee and per contractor, with approved OT hours
+  and OT amount using the wage rate from Employee Master.
+- Clicking any employee name opens the Employee detail page. Clicking an OT
+  total opens the day-by-day list behind it.
+- Export everything to Excel.
+
+It must read the shift from this module while calculating late, early and OT
+in Attendance Reconciliation. Update that module for this. Follow the project
+plan rules. Then tell me how to test it.
+
+---
+
+## Step 4: Users, Roles and HOD Approval, and network access
+
+Build Module 4: Users, Roles and HOD Approval, and make the system usable by
+other computers on the office network.
+
+USERS AND ROLES:
+
+- Login page with username and password. Passwords must be stored hashed,
+  never as plain text. Add logout and a change-password option.
+- Roles: Admin (me, full access), Management (my boss, can view everything
+  and see all reports, no editing), HOD (can see and approve only the employees
+  of his own department or contractor), Security Head (can see only security
+  staff, attendance and OT of Global Security Service, and can approve their
+  OT), Viewer (read only).
+- Users page for Admin: create user, edit, deactivate, reset password, choose
+  role, and choose which contractors, departments and locations that user can
+  see.
+- Every page and every button must respect the role. A user must not see data
+  outside his permission, even by typing the web address.
+- Approval flow: employee changes, attendance corrections and OT can be sent
+  to the HOD for approval. The HOD gets a pending list with Approve and Reject
+  buttons and a remarks box. Admin gets the final view.
+- Audit log page for Admin: who did what, on which record, old value, new
+  value, date and time. Filters by user, module and date.
+
+NETWORK ACCESS:
+
+- Run the app so that other computers in the office network can open it from
+  the browser using this computer's IP address and the port number.
+- Tell me step by step how to find the IP, how to allow the port in Windows
+  Firewall, how to keep the app running after restart, and what address my boss
+  should type.
+- Keep it limited to the office network only. Do not expose it to the
+  internet.
+
+Follow the project plan rules. Then tell me how to test it with two different
+users.
+
+---
+
+## Step 5: Contractor Bill Verification
+
+Build Module 5: Contractor Bill Verification.
+
+PURPOSE: Check each contractor's monthly bill against our own verified
+attendance, OT and rates, and show exactly where the bill is wrong.
+
+FEATURES:
+
+- Bill entry page: choose contractor, month and year, bill number, bill date,
+  and enter the contractor's claimed figures: total man-days, total OT hours,
+  basic amount, OT amount, service charge percent, PF, ESI, GST, bonus, and
+  total bill amount. Allow uploading the bill PDF or scan and keep it attached
+  to the record.
+- Our calculation: automatically calculate from the locked attendance and
+  approved OT, using the wage rate in Employee Master, the same items: man-
+  days, OT hours, basic amount, OT amount, statutory contributions, service
+  charge, GST and total.
+- Comparison screen: show Contractor Claim, Our Calculation and Difference
+  side by side for every item. Colour the difference red when the bill is
+  higher and green when lower.
+- Employee-wise comparison: for each employee show the days and OT the
+  contractor billed versus our verified figure. Highlight employees billed but
+  with no punch, employees billed more days than present, employees who are
+  Inactive or not Verified, and employees billed twice or under two
+  contractors.
+- Clicking any figure opens the day-by-day records behind it.
+- Bill status: Draft, Under Verification, Verified, Disputed, Approved for
+  Payment. Changing the status needs a remark and is saved in the audit log.
+- Generate a Payment Recommendation note: bill amount, our verified amount,
+  the amount to hold or deduct, and the reasons.
+- The bill can be verified only after the attendance month is locked.
+- Export the comparison and the note to Excel and to PDF.
+
+Follow the project plan rules. Then tell me how to test it with one sample
+bill.
+
+---
+
+## Step 6: Reports and Dashboard
+
+Build Module 6: Reports and Dashboard.
+
+DASHBOARD (the home page after login):
+
+- Cards at the top: total employees, present today, absent today, on OT
+  today, pending verifications, pending OT approvals, and bills under
+  verification.
+- Contractor-wise headcount chart and a month-wise bill versus verified
+  amount chart.
+- Alerts list: missing punches, biometric IDs without employee, employees
+  over the OT limit, bills with large differences. Every card, chart bar and
+  alert must be clickable and open the related detail list.
+
+REPORTS (each with filters, on-screen view, Excel export and PDF export):
+
+1. Employee master report by contractor, location and department.
+2. Daily attendance report.
+3. Monthly attendance register.
+4. Absentee and late-coming report.
+5. Missing punch report.
+6. OT report by employee and by contractor.
+7. Contractor-wise manpower summary.
+8. Bill versus verified comparison report, month-wise and contractor-wise.
+9. Audit and change log report.
+10. Verification pending report.
+
+PDF reports need a header with the company name, the report title, the
+filters used, the date generated and the name of the person who generated it.
+Respect user roles: each user sees only the reports and data he is allowed
+to.
+
+Follow the project plan rules. Then tell me how to test it.
+
+---
+
+## Excel files and contractor-wise rules (Briefs A and B)
+
+### Brief A: Read and understand my Excel files
+
+I have put my real Excel files in the folder called data inside this project.
+Do not build or change anything yet. Only read and understand them.
+
+The files have one set of sheets for each contractor: Indra Sarovar Talent
+Square, Global Security Service and RA Energy. The sheets include Master,
+Attendance, Shift, Leave, Bill and Summary, and the names may differ slightly
+per contractor.
+
+For each file and each sheet, tell me:
+
+1. The sheet name and its purpose.
+2. The exact column headings, in order, and what each column holds.
+3. Where the header row starts, and whether any rows are merged, hidden or
+   used for totals.
+4. How attendance is marked in each file (for example P, A, 1, 0.5, hours)
+   and how shifts, leave and OT are shown.
+5. All formulas used in the Bill and Summary sheets, explained in plain
+   words, step by step, including rates, percentages, PF, ESI, service charge
+   and GST.
+6. Which things are the same for all three contractors, and which are
+   different.
+7. Anything that looks inconsistent, duplicated, or missing, such as the same
+   employee under two contractors or blank IDs.
+
+Then give me a short list of questions for me to answer before we build. Do
+not guess anything. Ask me.
+
+### Brief B: Contractor-wise rule settings
+
+Now design the system around my Excel files, using the same field names,
+terms and layout that my files already use, so that my team recognises
+everything.
+
+COMMON MASTERS, shared by all contractors and controlled only by Admin:
+
+- Shift master, holiday calendar, department list, designation list, location
+  list, skill categories, leave types and status codes.
+
+CONTRACTOR-WISE RULES, a Contractor Settings page where Admin chooses the
+rules for each contractor separately, and the system follows them when
+calculating:
+
+- Attendance method (for example biometric based, or contractor sheet based,
+  or both with a comparison).
+- Present rule: minimum hours for present and for half day, and the grace
+  minutes.
+- Weekly off rule and holiday pay rule.
+- Shifts allowed for that contractor.
+- OT rule: whether OT is allowed, the minimum OT minutes, the rounding, the
+  OT rate (for example single or double), and the monthly OT limit.
+- Wage rate basis per skill category (daily, monthly or hourly).
+- Bill rule: the list of bill components in the order my Excel bill uses, the
+  formula for each, PF, ESI, bonus, service charge percent and GST, and whether
+  each is on basic or on basic plus OT.
+- Leave rule: which leaves are paid.
+- Bill sheet layout: the exact columns and order, so that the bill and
+  summary reports can be exported in the same layout as my Excel.
+
+If I change a rule for one contractor, it must not change any other
+contractor. Keep the rules in the database, not hard-coded in the program, so
+that I can change them from the page without asking you.
+
+IMPORT: Build an import page for each contractor's Excel (Master, Attendance,
+Shift, Leave) that reads my existing file layout, shows a preview and an
+error list, and saves only after I confirm.
+
+Follow the project plan rules. Do not build anything else yet. First show me
+the plan for the Contractor Settings page and the import page, and wait for
+my confirmation.
+
+After Briefs A and B are complete, run Steps 1 to 6 as they are, and add this
+one line at the end of each step: "Build it against my Excel file column names
+and contractor-wise rules." (translated)
+
+---
+
+## Enterprise hardening (Briefs C, D, E, F)
+
+### Brief C: Version control and rollback
+
+Set up version control and safe rollback for this project using Git, which is
+free.
+
+1. Initialise a Git repository in the project folder. Add a .gitignore that
+   excludes the database file, the data folder with my real Excel files,
+   backups, logs and any password or secret file. My real employee data must
+   never go into Git.
+2. Add a version number file (for example VERSION, starting at 1.0.0) and
+   show the version at the bottom of every page.
+3. Create a CHANGELOG file and write one line for every change you make from
+   now on.
+4. After every working change, make a Git commit with a clear message, and
+   create a Git tag for each release such as v1.0.0, v1.1.0.
+5. Database changes must use numbered migration scripts, so the database
+   structure can be upgraded step by step and recorded in a table called
+   schema_version. Before any migration runs, the program must automatically
+   copy the database file to the backups folder with the version number and time
+   in the file name.
+6. Write two simple scripts for me: upgrade (backup the database, then apply
+   migrations) and rollback (restore the last backup of the database and switch
+   the code back to the previous Git tag). Explain in simple steps how I run
+   them on Windows, and test that rollback really works.
+7. Add a Settings page for Admin that shows the current code version, the
+   database version and the list of available backups, with a Restore button
+   that asks for confirmation and a reason.
+
+Tell me what you changed and how I can test it.
+
+### Brief D: Automatic backup, drive and Google Drive
+
+Build an automatic backup system for the SQLite database, using free tools
+only.
+
+1. Use SQLite's safe backup method, not a plain file copy, so the copy is
+   consistent even when users are working. Enable WAL mode for better multi-user
+   behaviour and set a busy timeout so that two users saving at the same time do
+   not get errors.
+2. A backup script that creates a compressed, time-stamped backup into a
+   local folder on a second drive that I can choose in a setting, and also into
+   a folder that is synced by Google Drive for Desktop, so the copy reaches
+   Google Drive. Never run the live database inside the Google Drive folder,
+   only the backup copies.
+3. Retention rule I can change: keep every backup of the last 7 days, one per
+   week for the last 8 weeks, and one per month for the last 12 months, and
+   delete older ones.
+4. After each backup, check that the backup file opens and passes the
+   integrity check, and write the result into a log. Show the last backup time,
+   size and status on the Admin dashboard, with a red warning if no good backup
+   exists in the last 24 hours.
+5. A Backup Now button for Admin and a restore test button that restores into
+   a temporary copy and checks it.
+6. Tell me step by step how to schedule the backup script daily with Windows
+   Task Scheduler, including a run when the computer starts.
+7. Also keep an export of all important tables as Excel or CSV once a week,
+   so my data stays readable even without the software.
+
+Tell me what you changed and how I can test it.
+
+### Brief E: Fine-grained permissions, per user and per module
+
+Upgrade the permission system so I can decide, user by user and module by
+module, what each person can do.
+
+1. Permission levels for each module, per user: No Access, View, Add, Edit,
+   Approve, Delete, Export. A higher level includes the lower ones except Delete
+   and Export, which I grant separately.
+2. A Permissions page for Admin: a grid with users down the side and modules
+   across the top, where I choose the level in each cell, with a search box and
+   a Copy permissions from another user button.
+3. Data scope per user: which contractors, work locations and departments a
+   user can see. Combine it with the module permission.
+4. Field-level control: I can hide sensitive fields such as bank account,
+   Aadhaar, wage rate and PF or ESI number from selected users or roles.
+5. Ready-made role templates (Admin, Management, HOD, Security Head, Viewer,
+   Data Entry) that I can edit and apply to a new user in one click.
+6. Every page, button, export and download must check these permissions on
+   the server side, so typing a web address or using the browser tools does not
+   bypass it.
+7. Extra safety: lock the account after 5 wrong passwords, force a password
+   change on first login, an option for password expiry, a session timeout after
+   inactivity, and a log of every login and failed login.
+8. Record every permission change in the audit log with who changed it and
+   when.
+
+Tell me what you changed and how I can test it with three different users.
+
+### Brief F: Documentation
+
+Write documentation so that I, or any other developer or AI tool, can
+continue this project later without help from you.
+
+1. A README that explains what the system does, the technology used, the
+   folder structure, how to install and run it on a new computer, how to run it
+   for the office network, and how to upgrade, back up, restore and roll back.
+2. An ARCHITECTURE file describing the modules, the database tables with
+   their columns and relationships, how the modules talk to each other, and the
+   permission design.
+3. A file called PROJECT_RULES with all the rules we have agreed, including
+   the contractor-wise rules and my Excel layouts, so a new AI tool can read it
+   first and follow it.
+4. A simple user guide for my boss and HODs, with the main screens and steps,
+   in Hindi.
+5. A list of the tests I should run before every release.
+
+Keep the language simple. Tell me where each file is saved.
+
+---
+
+## Cautions (translated from the Hindi section)
+
+- **SQLite limit:** SQLite is fine for an office of ten to twenty users. If
+  many people write at the same time, the system may need PostgreSQL later.
+  Write the database code so a later change is easy.
+- **Google Drive:** never put the live database in Google Drive. Keep only
+  backup copies there.
+- **Private data:** do not put real employee data in Git, in any AI tool or in
+  any online place. Keep the Google Drive backup account secure, with
+  two-factor authentication.
+- **Test before release:** before any new version, take a backup, test on fake
+  data, and only then apply it to the real data.
+- **Repository:** keep it Private. Never send real employee data, Excel files,
+  the database file or passwords to GitHub. Keep two-factor authentication on
+  your GitHub account.
+- **Daily routine:** after each working change, ask the tool to commit and push.
+  If a change breaks something, ask it to go back to the last working version
+  and say what changed.
+- **New AI tool:** ask it to read README, ARCHITECTURE and PROJECT_RULES first
+  and say what it understood, and change nothing until you agree.
+
+---
+
+## Later optional briefs (G to K)
+
+These are separate briefs. They are listed here so the guide is complete. They
+are not part of the six modules or hardening C–F.
+
+### Brief G: First push to GitHub
+
+1. Check whether Git is installed. If not, tell me where to download it and
+   how to install it on Windows.
+2. Set up Git with my name and email, and ask me for them.
+3. Make sure .gitignore excludes the database file, the data folder, real
+   Excel files, backups, logs and any password file. Show me the list and
+   confirm that no real employee data will be uploaded.
+4. Commit the project with a clear message.
+5. Tell me how to create a new PRIVATE repository on GitHub, with each click,
+   then connect the project and push it. Explain safe sign-in.
+6. Confirm at the end that the repository is Private.
+
+### Brief H: Learn layout and approval flow from screenshots
+
+Step 1, only analysis. Do not change anything yet. Tell me:
+
+1. The page layout: menu position, header, filters, table style, buttons,
+   popups and colours.
+2. The list of screens and how they connect, and which items are clickable to
+   open details.
+3. The approval flow: who submits, who approves, what statuses exist, what
+   happens after approval or rejection, and what the approver sees.
+4. How different roles see different menus and data.
+5. Small things that make it comfortable to use: messages, confirmations,
+   search, export, status colours.
+6. What is missing in my current software compared with this one.
+
+Step 2. Make an improvement plan in small steps, ordered by importance, and
+wait for my approval. Keep my Excel layouts, contractor-wise rules and
+permission design unchanged, and keep my own field names.
+
+### Brief I: Study screenshots by topic
+
+Topic by topic, only the screens for that topic. Do not copy names, logos,
+exact colours or code. Study the flow and the smoothness.
+
+1. Screens in this topic and how the user moves between them.
+2. Workflow: who submits, who approves, statuses, what happens on approve and
+   reject, and what each role sees.
+3. Filters, bulk actions, popups, messages and shortcuts.
+4. Setup and settings that control this topic.
+5. What my software has, what is missing, and what to change.
+
+Step 2. Make a small plan, wait for approval, then build one step at a time.
+
+### Brief J: Clickable dashboard in every module
+
+1. Every module gets its own dashboard with cards: total, pending, approved,
+   rejected, mismatches, missing punches, amounts.
+2. Clicking any card, number, chart bar or alert opens a detail page that
+   lists exactly the records behind that number, with the same filters already
+   applied.
+3. On that detail page I can select records and act directly: approve, reject,
+   edit, force attendance, assign shift, add OT, add a remark, export.
+4. After a save, stay on the same page and refresh the list, the totals and the
+   dashboard numbers. Show a clear message.
+5. Keep filter choices when going back, with a Back link and breadcrumb.
+6. Dashboard numbers must always match the detail list. Add a test for every
+   card.
+7. Every dashboard respects permissions and data scope.
+
+Start with Attendance Reconciliation.
+
+### Brief K: Whole system on Bikram Sambat dates
+
+1. Store every date as AD and also store its BS equivalent, or convert
+   reliably with a correct BS calendar table with the days in every BS month.
+   Use a tested library or full table. Do not invent month lengths. Say which
+   one and how to update future years.
+2. Everywhere on screen, show and type BS. Format YYYY-MM-DD (for example
+   2083-08-25). Nepali month names: Baisakh, Jestha, Ashadh, Shrawan, Bhadra,
+   Ashwin, Kartik, Mangsir, Poush, Magh, Falgun, Chaitra. Also show weekday.
+3. Attendance month, roster, OT, leave and bills use the BS month as the
+   period. The grid has 29, 30, 31 or 32 day columns. Payroll period start and
+   end can be set in Settings.
+4. Reports show BS Date and AD Date separately, filters accept a BS range,
+   exports carry both, and the header shows the BS period with the AD range.
+5. Fiscal year follows Shrawan 1 to Ashadh end, with a fiscal-year filter.
+   Holiday entries use BS, with AD stored automatically.
+6. Punches arrive in AD; convert them to BS for display and grouping, and
+   handle the night shift across midnight.
+7. Import understands BS dates in my sheets, validates them, and shows errors
+   in the preview.
+8. Tests for known BS/AD pairs, month ends, long months, year change and
+   fiscal-year change.
+
+Do it in small steps. First check the date fields in each module, then give
+the plan, wait for approval, then convert one module at a time.
+
+**Guide's recommended order for the optional briefs:** K first, then J, then
+I topic by topic. This is separate from the six-module build.
