@@ -10,7 +10,6 @@ import {
   toNepaliDigits,
 } from '../bs';
 import { useFetch, useRealtime } from '../hooks';
-import { displayLabel } from '../attendanceCodes';
 import { Button, Card, Input, Modal, Notice, PageHeader, Select, Spinner, TextArea, useToast } from '../ui';
 import { useAuth } from '../auth';
 import { api } from '../api';
@@ -79,9 +78,6 @@ const KIND_SHORT: Record<string, string> = {
   attendance: 'Attendance',
   adjustment: 'Correction',
 };
-
-const statusLabel = (code?: string | null) =>
-  code ? displayLabel(code) : 'Not marked';
 
 function adRangeLabel(from?: string, to?: string): string {
   if (!from || !to) return '';
@@ -398,7 +394,7 @@ export default function AttendanceCalendar() {
                   const status = cell.status;
                   const label = single
                     ? status
-                      ? statusLabel(status.code)
+                      ? status.name
                       : cell.holiday
                         ? 'Holiday'
                         : cell.leave

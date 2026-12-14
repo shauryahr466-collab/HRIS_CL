@@ -1,5 +1,5 @@
 import { all, get } from '../db';
-import { codeInfo, displayCode, OFFICIAL_CODES } from '../lib/attendanceCodes';
+import { codeInfo, displayCode, uniqueCodeLegend } from '../lib/attendanceCodes';
 import { employeeScope } from '../lib/scope';
 import { diffDays, monthRange } from '../lib/dates';
 import type { AuthUser } from '../types';
@@ -227,7 +227,11 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
     days,
     rows,
     totals,
-    codes: OFFICIAL_CODES,
+    codes: uniqueCodeLegend(
+      all<{ code: string; name: string; color: string }>(
+        'SELECT code, name, color FROM attendance_codes WHERE is_active = 1 ORDER BY sort_order',
+      ),
+    ),
     signatories: (() => {
       const s = get<{ value: string }>("SELECT value FROM settings WHERE key = 'muster_signatories'");
       try {

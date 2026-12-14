@@ -46,6 +46,27 @@ export function codeInfo(value: unknown): CodeRow {
   return BY_CODE.get(displayCode(value)) ?? OFFICIAL_CODES[1];
 }
 
+export interface LegendCode {
+  code: string;
+  name: string;
+  color: string;
+}
+
+/**
+ * One legend for every screen. Active codes that show the same name and colour
+ * (for example H and HD "Half Day") collapse to a single entry, so the legend
+ * never lists the same day label twice.
+ */
+export function uniqueCodeLegend<T extends LegendCode>(codes: T[]): T[] {
+  const seen = new Set<string>();
+  return codes.filter((c) => {
+    const key = `${c.name}|${c.color}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function legendText(): string {
   return OFFICIAL_CODES.map((c) => `${c.code} ${c.name}`).join(' | ');
 }

@@ -10,6 +10,7 @@ import {
   weekday,
 } from '../lib/dates';
 import { badRequest, forbidden, notFound } from '../lib/http';
+import { uniqueCodeLegend } from '../lib/attendanceCodes';
 import type { AuthUser } from '../types';
 
 export interface AttendanceCalendarFilters {
@@ -515,8 +516,10 @@ export function attendanceCalendar(filters: AttendanceCalendarFilters, user?: Au
     cells,
     summary,
     requests,
-    codes: all<any>(
-      'SELECT code, name, category, color, is_present FROM attendance_codes WHERE is_active = 1 ORDER BY sort_order',
-    ).map((c) => ({ ...c, isPresent: Boolean(c.is_present) })),
+    codes: uniqueCodeLegend(
+      all<any>(
+        'SELECT code, name, category, color, is_present FROM attendance_codes WHERE is_active = 1 ORDER BY sort_order',
+      ).map((c) => ({ ...c, isPresent: Boolean(c.is_present) })),
+    ),
   };
 }

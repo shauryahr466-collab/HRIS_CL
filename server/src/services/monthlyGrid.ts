@@ -1,5 +1,5 @@
 import { all } from '../db';
-import { OFFICIAL_CODES, codeInfo, displayCode } from '../lib/attendanceCodes';
+import { OFFICIAL_CODES, codeInfo, displayCode, uniqueCodeLegend } from '../lib/attendanceCodes';
 import { addDays, bsMonthRange, bsToAd, eachDate, monthRange } from '../lib/dates';
 import { employeeScope } from '../lib/scope';
 import type { AuthUser } from '../types';
@@ -328,7 +328,11 @@ export function monthGrid(filters: MonthGridFilters, user?: AuthUser) {
     rows,
     summary,
     totals,
-    codes: OFFICIAL_CODES,
+    codes: uniqueCodeLegend(
+      all<{ code: string; name: string; color: string }>(
+        'SELECT code, name, color FROM attendance_codes WHERE is_active = 1 ORDER BY sort_order',
+      ),
+    ),
     lock: getMonthLock(filters.year, filters.month) ?? null,
   };
 }
