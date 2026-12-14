@@ -1411,6 +1411,15 @@ CREATE INDEX ix_cross_verification_period ON cross_verification_reviews(contract
 `,
   },
   {
+    id: 39,
+    name: 'active_missed_punch_codes',
+    sql: `
+-- The automatic status sets MI (missed IN) and MD (missed OUT) when only one
+-- punch exists. HR must see both in the active code master, so turn them on.
+UPDATE attendance_codes SET is_active = 1 WHERE code IN ('MI', 'MD');
+`,
+  },
+  {
     id: 38,
     name: 'bill_conclusions',
     sql: `

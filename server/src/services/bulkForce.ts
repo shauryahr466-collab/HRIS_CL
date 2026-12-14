@@ -6,11 +6,13 @@ import { employeeScope } from '../lib/scope';
 import { broadcast } from '../realtime';
 import type { AuthUser } from '../types';
 import { assertDateUnlocked } from './monthLock';
+import { deriveContext, deriveDay } from './attendanceStatus';
 
 export interface BulkForceInput {
   employeeIds: number[];
   from: string;
   to: string;
+  /** Used only when no IN/OUT times are given (for example, mark absent). */
   statusCode: string;
   firstIn?: string | null;
   lastOut?: string | null;
@@ -31,11 +33,12 @@ function combine(date: string, time: string | null | undefined): string | null {
  */
 export function bulkForceAttendance(input: BulkForceInput, user: AuthUser, ip?: string) {
   if (!input.reason?.trim()) throw badRequest('One reason is mandatory for a bulk force attendance action');
+  const fallbackCode = input.statusCode?.trim() || 'A';
   const code = get<{ code: string; is_present: number }>(
     'SELECT code, is_present FROM attendance_codes WHERE code = ? AND is_active = 1',
-    input.statusCode,
+    fallbackCode,
   );
-  if (!code) throw badRequest(`Unknown attendance status code: ${input.statusCode}`);
+  if (!code) throw badRequest(`Unknown attendance status code: ${fallbackCode}`);
   if (!input.employeeIds?.length) throw badRequest('Select at least one employee');
   if (!input.from || !input.to || input.from > input.to) throw badRequest('Select a valid date range');
 
@@ -54,8 +57,7 @@ export function bulkForceAttendance(input: BulkForceInput, user: AuthUser, ip?: 
   if (dates.length > 62) throw badRequest('A bulk action can cover at most 62 days');
   for (const date of dates) assertDateUnlocked(date);
 
-  const shifts = new Map<number, { break_minutes: number }>();
-  for (const s of all<{ id: number; break_minutes: number }>('SELECT id, break_minutes FROM shifts')) shifts.set(s.id, s);
+  const deriveCtx = deriveContext();
 
   const result = { requested: employees.length * dates.length, changed: 0, created: 0, updated: 0, skippedLocked: 0 };
   tx(() => {
@@ -68,20 +70,30 @@ export function bulkForceAttendance(input: BulkForceInput, user: AuthUser, ip?: 
         }
         const inAt = input.firstIn ? combine(date, input.firstIn) : null;
         const outAt = input.lastOut ? combine(date, input.lastOut) : null;
+        // IN/OUT times decide the status. Without times the chosen code is
+        // used, and "A" clears the minutes.
+        let statusCode = fallbackCode;
         let worked = prev?.worked_minutes ?? 0;
-        if (inAt && outAt) {
-          const a = new Date(inAt.replace(' ', 'T')).getTime();
-          let b = new Date(outAt.replace(' ', 'T')).getTime();
-          if (b <= a) b += 86400000;
-          const shiftId = prev?.shift_id ?? emp.shift_id;
-          worked = Math.max(0, Math.round((b - a) / 60000) - (shifts.get(shiftId)?.break_minutes ?? 0));
-        } else if (input.statusCode === 'A') {
+        let ot = prev?.ot_minutes ?? 0;
+        let late = prev?.late_minutes ?? 0;
+        let early = prev?.early_minutes ?? 0;
+        if (inAt || outAt) {
+          const derived = deriveDay(
+            { employeeId: emp.id, workDate: date, shiftId: prev?.shift_id ?? emp.shift_id, firstIn: inAt, lastOut: outAt },
+            deriveCtx,
+          );
+          statusCode = derived.statusCode;
+          worked = derived.workedMinutes;
+          ot = derived.otMinutes;
+          late = derived.lateMinutes;
+          early = derived.earlyMinutes;
+        } else if (statusCode === 'A') {
           worked = 0;
+          ot = 0;
+          late = 0;
+          early = 0;
         }
-        const ot = input.statusCode === 'A' ? 0 : (prev?.ot_minutes ?? 0);
-        const late = input.statusCode === 'A' ? 0 : (prev?.late_minutes ?? 0);
-        const early = input.statusCode === 'A' ? 0 : (prev?.early_minutes ?? 0);
-        const isForce = input.statusCode === 'FP' ? 1 : 0;
+        const isForce = 1;
         run(
           `INSERT INTO attendance_daily
              (employee_id, work_date, shift_id, status_code, first_in, last_out, worked_minutes, ot_minutes,
@@ -96,7 +108,7 @@ export function bulkForceAttendance(input: BulkForceInput, user: AuthUser, ip?: 
           emp.id,
           date,
           prev?.shift_id ?? emp.shift_id,
-          input.statusCode,
+          statusCode,
           inAt,
           outAt,
           worked,
@@ -110,14 +122,14 @@ export function bulkForceAttendance(input: BulkForceInput, user: AuthUser, ip?: 
         if (prev) result.updated++;
         else result.created++;
         result.changed++;
-        if (!prev || prev.status_code !== input.statusCode) {
+        if (!prev || prev.status_code !== statusCode) {
           run(
             `INSERT INTO attendance_adjustments (employee_id, work_date, field, old_value, new_value, reason, user_id, username)
              VALUES (?, ?, 'status', ?, ?, ?, ?, ?)`,
             emp.id,
             date,
             prev?.status_code ?? null,
-            input.statusCode,
+            statusCode,
             input.reason.trim(),
             user.id,
             user.username,
@@ -147,7 +159,7 @@ export function bulkForceAttendance(input: BulkForceInput, user: AuthUser, ip?: 
       employeeIds: employees.map((e) => e.id),
       from: input.from,
       to: input.to,
-      statusCode: input.statusCode,
+      statusCode: fallbackCode,
       firstIn: input.firstIn ?? null,
       lastOut: input.lastOut ?? null,
       ...result,

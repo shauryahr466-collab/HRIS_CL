@@ -41,6 +41,9 @@ async function main() {
   const punches = await import('../src/services/punches.js');
   const attendance = await import('../src/services/attendance.js');
   const recon = await import('../src/services/recon.js');
+  const bulkForce = await import('../src/services/bulkForce.js');
+  const attendanceStatus = await import('../src/services/attendanceStatus.js');
+  const forceAttendance = await import('../src/services/forceAttendance.js');
   const backup = await import('../src/services/backup.js');
   const sync = await import('../src/services/sync.js');
   const importer = await import('../src/services/importEngine.js');
@@ -2294,6 +2297,109 @@ async function main() {
     assert.ok(text.startsWith('%PDF-'), 'not a PDF');
     const pages = (text.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
     assert.equal(pages, 1, `the analysis sheet must be one page, found ${pages}`);
+  });
+
+  console.log('\n[13] Automatic attendance status');
+
+  await test('reconciliation: status and minutes follow the IN/OUT times', () => {
+    const day = '2026-12-03';
+    recon.correctAttendance({ employeeId: eMissing, workDate: day, patch: { firstIn: '08:00', lastOut: '17:00' }, reason: 'times decide the status' }, admin);
+    let row = db.get<any>('SELECT status_code, worked_minutes, late_minutes, is_force FROM attendance_daily WHERE employee_id=? AND work_date=?', eMissing, day);
+    assert.equal(row.status_code, 'P');
+    assert.equal(row.worked_minutes, 540);
+    assert.equal(row.late_minutes, 0);
+    assert.equal(row.is_force, 0);
+
+    recon.correctAttendance({ employeeId: eMissing, workDate: day, patch: { firstIn: '09:00', lastOut: '11:00' }, reason: 'short day' }, admin);
+    row = db.get<any>('SELECT status_code, worked_minutes FROM attendance_daily WHERE employee_id=? AND work_date=?', eMissing, day);
+    assert.equal(row.status_code, 'HD');
+    assert.equal(row.worked_minutes, 120);
+
+    recon.correctAttendance({ employeeId: eMissing, workDate: day, patch: { firstIn: null, lastOut: null }, reason: 'no time given' }, admin);
+    row = db.get<any>('SELECT status_code, worked_minutes FROM attendance_daily WHERE employee_id=? AND work_date=?', eMissing, day);
+    assert.equal(row.status_code, 'A');
+    assert.equal(row.worked_minutes, 0);
+  });
+
+  await test('force attendance: status is automatic and the day is marked force', () => {
+    const day = '2026-12-04';
+    const res = recon.correctAttendance({ employeeId: eMissing, workDate: day, patch: { firstIn: '08:00', lastOut: '17:00', force: true }, reason: 'device down' }, admin);
+    const row = db.get<any>('SELECT status_code, is_force FROM attendance_daily WHERE employee_id=? AND work_date=?', eMissing, day);
+    assert.equal(row.status_code, 'P');
+    assert.equal(row.is_force, 1);
+    assert.equal(res.statusCode, 'P');
+  });
+
+  await test('bulk force attendance: status follows the given times', () => {
+    const res = bulkForce.bulkForceAttendance(
+      { employeeIds: [eMissing], from: '2026-12-07', to: '2026-12-08', statusCode: '', firstIn: '09:00', lastOut: '11:00', reason: 'bulk with times' },
+      admin,
+    );
+    assert.equal(res.changed, 2);
+    const rows = db.all<any>(
+      "SELECT status_code, worked_minutes FROM attendance_daily WHERE employee_id=? AND work_date IN ('2026-12-07','2026-12-08') ORDER BY work_date",
+      eMissing,
+    );
+    assert.deepEqual(rows.map((r: any) => r.status_code), ['HD', 'HD']);
+    assert.deepEqual(rows.map((r: any) => r.worked_minutes), [120, 120]);
+  });
+
+  await test('force attendance request path: derived status is stored and MI/MD are active', () => {
+    for (const code of ['MI', 'MD']) {
+      const row = db.get<any>('SELECT is_active FROM attendance_codes WHERE code = ?', code);
+      assert.ok(row, `${code} is missing from the attendance code master`);
+      assert.equal(row.is_active, 1, `${code} must be active because the automatic status sets it`);
+    }
+
+    const md = forceAttendance.requestForceAttendance({
+      employeeId: eMissing, workDate: '2026-12-10', inTime: '08:00', outTime: null, reason: 'forgot to punch out', requestedBy: admin.id,
+    });
+    assert.equal(md.statusCode, 'MD');
+    const storedMd = db.get<any>('SELECT status_code, status, in_time, out_time FROM force_attendance WHERE id = ?', md.id);
+    assert.equal(storedMd.status_code, 'MD');
+    assert.equal(storedMd.status, 'pending');
+    assert.equal(storedMd.in_time, '08:00');
+    assert.equal(storedMd.out_time, null);
+
+    const mi = forceAttendance.requestForceAttendance({
+      employeeId: eMissing, workDate: '2026-12-11', inTime: null, outTime: '17:00', reason: 'forgot to punch in', requestedBy: admin.id,
+    });
+    assert.equal(mi.statusCode, 'MI');
+    assert.equal(db.get<any>('SELECT status_code FROM force_attendance WHERE id = ?', mi.id).status_code, 'MI');
+
+    assert.throws(
+      () => forceAttendance.requestForceAttendance({
+        employeeId: eMissing, workDate: '2026-12-10', inTime: '08:00', outTime: '17:00', reason: 'duplicate', requestedBy: admin.id,
+      }),
+      /already exists/i,
+    );
+    assert.throws(
+      () => forceAttendance.requestForceAttendance({
+        employeeId: eMissing, workDate: '2026-12-12', inTime: null, outTime: null, reason: '', requestedBy: admin.id,
+      }),
+      /reason is mandatory/i,
+    );
+  });
+
+  await test('status helper: full day, short day, single time and no time', () => {
+    const id = eMissing;
+    const full = attendanceStatus.deriveDay({ employeeId: id, workDate: '2026-12-09', shiftId: dayShift.id, firstIn: '08:00', lastOut: '17:00' });
+    assert.equal(full.statusCode, 'P');
+    assert.equal(full.workedMinutes, 540);
+
+    const long = attendanceStatus.deriveDay({ employeeId: id, workDate: '2026-12-09', shiftId: dayShift.id, firstIn: '08:00', lastOut: '21:00' });
+    assert.equal(long.statusCode, 'P+OT');
+    assert.equal(long.otMinutes, 60);
+
+    const short = attendanceStatus.deriveDay({ employeeId: id, workDate: '2026-12-09', shiftId: dayShift.id, firstIn: '09:00', lastOut: '11:00' });
+    assert.equal(short.statusCode, 'HD');
+
+    const missed = attendanceStatus.deriveDay({ employeeId: id, workDate: '2026-12-09', shiftId: dayShift.id, firstIn: '09:00', lastOut: null });
+    assert.equal(missed.statusCode, 'MD');
+
+    const none = attendanceStatus.deriveDay({ employeeId: id, workDate: '2026-12-09', shiftId: dayShift.id, firstIn: null, lastOut: null });
+    assert.equal(none.statusCode, 'A');
+    assert.equal(none.workedMinutes, 0);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

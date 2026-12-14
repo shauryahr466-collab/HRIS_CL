@@ -262,12 +262,14 @@ export const SEED_ATTENDANCE_CODES = [
   { code: 'FP', name: 'Force Present', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#c026d3', sort: 7 },
   // Older stored values stay in the table for pay factors and joins, but are
   // inactive. shared/attendanceCodes.json shows them as the official code.
+  // MI and MD are the exception: the automatic status sets them when a punch is
+  // missing, so HR must find them in the active code master.
   { code: 'PWO', name: 'Present in Weekly Off', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0d9488', sort: 8, is_active: 0 },
   { code: 'P+OT', name: 'Present + Overtime', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0f766e', sort: 9, is_active: 0 },
   { code: 'PPH', name: 'Present in Public Holiday', category: 'present', is_present: 1, is_paid: 1, paid_factor: 1, color: '#7c3aed', sort: 10, is_active: 0 },
   { code: 'UL', name: 'Unpaid Leave', category: 'leave', is_present: 0, is_paid: 0, paid_factor: 0, color: '#b45309', sort: 11, is_active: 0 },
-  { code: 'MI', name: 'Miss In', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#ea580c', sort: 12, is_active: 0 },
-  { code: 'MD', name: 'Miss Out', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#f97316', sort: 13, is_active: 0 },
+  { code: 'MI', name: 'Miss In', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#ea580c', sort: 12 },
+  { code: 'MD', name: 'Miss Out', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#f97316', sort: 13 },
   { code: 'SPF', name: 'Single Punch', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#c2410c', sort: 14, is_active: 0 },
   { code: 'REVIEW', name: 'Requires HR Verification', category: 'exception', is_present: 0, is_paid: 0, paid_factor: 0, color: '#b91c1c', sort: 15, is_active: 0 },
   { code: 'OD', name: 'Official Duty', category: 'duty', is_present: 1, is_paid: 1, paid_factor: 1, color: '#0891b2', sort: 16, is_active: 0 },

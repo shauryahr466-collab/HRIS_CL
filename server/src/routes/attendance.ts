@@ -518,6 +518,7 @@ router.post('/attendance/recon/correct', requirePermission('reconciliation', 'ed
         earlyMinutes: req.body?.earlyMinutes !== undefined ? Number(req.body.earlyMinutes) : undefined,
         remarks: req.body?.remarks !== undefined ? str(req.body.remarks, 500) : undefined,
         shiftId: req.body?.shiftId ? Number(req.body.shiftId) : undefined,
+        force: req.body?.force === true,
       },
     },
     req.user!,

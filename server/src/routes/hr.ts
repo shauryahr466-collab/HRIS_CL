@@ -6,7 +6,7 @@ import { audit } from '../lib/audit';
 import { currentBsYearMonth, diffDays, isDateString } from '../lib/dates';
 import { employeeScope } from '../lib/scope';
 import { processAttendance } from '../services/attendance';
-import { assertDateUnlocked } from '../services/monthLock';
+import { requestForceAttendance } from '../services/forceAttendance';
 import { bsYearChoices, bsYearFor, checkLeaveBalance, leaveBalances, leaveYearRange, saveLeaveBalance } from '../services/leaveBalances';
 import { broadcast } from '../realtime';
 
@@ -244,22 +244,18 @@ router.post('/force-attendance', requirePermission('force_attendance', 'create')
   const employeeId = Number(req.body?.employeeId);
   const workDate = str(req.body?.workDate, 10);
   const reason = str(req.body?.reason, 400);
-  if (!employeeId || !get('SELECT id FROM employees WHERE id = ?', employeeId)) throw badRequest('Select a valid employee');
-  if (!isDateString(workDate)) throw badRequest('A valid date is required');
-  assertDateUnlocked(workDate);
-  if (!reason) throw badRequest('A reason is mandatory for a force attendance request');
-  const inTime = optStr(req.body?.inTime, 8);
-  const outTime = optStr(req.body?.outTime, 8);
-  const existing = get<{ c: number }>(`SELECT COUNT(*) AS c FROM force_attendance WHERE employee_id = ? AND work_date = ? AND status <> 'rejected'`, employeeId, workDate)?.c ?? 0;
-  if (existing) throw badRequest('A force attendance request already exists for this employee and date');
-  const result = run(
-    `INSERT INTO force_attendance (employee_id, work_date, in_time, out_time, status_code, reason, status, requested_by)
-     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
-    employeeId, workDate, inTime, outTime, str(req.body?.statusCode, 4) || 'FA', reason, req.user!.id,
-  );
-  audit(req, { module: 'force_attendance', action: 'create', recordType: 'force_attendance', recordId: result.lastInsertRowid, after: { employeeId, workDate, reason } });
+  // The status follows the IN/OUT times, not a code the user picks.
+  const created = requestForceAttendance({
+    employeeId,
+    workDate,
+    inTime: optStr(req.body?.inTime, 8),
+    outTime: optStr(req.body?.outTime, 8),
+    reason,
+    requestedBy: req.user!.id,
+  });
+  audit(req, { module: 'force_attendance', action: 'create', recordType: 'force_attendance', recordId: created.id, after: { employeeId, workDate, reason } });
   broadcast('force.updated', {});
-  res.status(201).json({ id: result.lastInsertRowid });
+  res.status(201).json({ id: created.id, statusCode: created.statusCode });
 }));
 
 router.post('/force-attendance/:id/approve', requirePermission('force_attendance', 'approve'), ah((req, res) => {

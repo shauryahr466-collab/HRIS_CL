@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { api, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
+import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Select, Tabs, useToast } from '../ui';
 import { bsDateLabel, dualDateTime } from '../bs';
 import DashboardStrip from '../components/DashboardStrip';
+import RemarkChoice from '../components/RemarkChoice';
 
 export default function ForceAttendance() {
   const toast = useToast();
@@ -106,7 +107,7 @@ export default function ForceAttendance() {
           <Field label="IN time"><Input type="time" value={form.inTime} onChange={(e) => setForm({ ...form, inTime: e.target.value })} /></Field>
           <Field label="OUT time"><Input type="time" value={form.outTime} onChange={(e) => setForm({ ...form, outTime: e.target.value })} /></Field>
           <div style={{ gridColumn: '1 / -1' }}>
-            <Field label="Reason" required><TextArea value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="e.g. Biometric device was under maintenance; gate register verified" /></Field>
+            <RemarkChoice label="Reason" required value={form.reason} onChange={(v) => setForm({ ...form, reason: v })} />
           </div>
         </div>
       </Modal>

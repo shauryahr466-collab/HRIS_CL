@@ -6,6 +6,7 @@ import { useAuth } from '../auth';
 import { Button, Card, DateField, Field, Input, Modal, Notice, PageHeader, Select, TextArea, useToast } from '../ui';
 import { adToBs, bsDateShort, bsMonthName, bsMonthRange, currentBsYearMonth, dualDateTime } from '../bs';
 import DashboardStrip from '../components/DashboardStrip';
+import RemarkChoice from '../components/RemarkChoice';
 
 function daysBetween(from: string, to: string) {
   if (!from || !to) return 0;
@@ -66,7 +67,7 @@ export default function MonthlyReconciliation() {
   const { data, loading, error, reload } = useFetch<any>(path);
 
   const [day, setDay] = useState<any>(null);
-  const [form, setForm] = useState({ statusCode: 'P', firstIn: '', lastOut: '', remarks: '' });
+  const [form, setForm] = useState({ firstIn: '', lastOut: '', remarks: '' });
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const punches = useFetch<any>(day ? `/attendance/day-punches/${day.row.employeeId}/${day.date}` : null, [day?.row?.employeeId, day?.date]);
@@ -74,7 +75,7 @@ export default function MonthlyReconciliation() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkStep, setBulkStep] = useState<'form' | 'confirm'>('form');
   const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [bulkForm, setBulkForm] = useState({ from: '', to: '', statusCode: 'FP', firstIn: '', lastOut: '', reason: '' });
+  const [bulkForm, setBulkForm] = useState({ from: '', to: '', firstIn: '', lastOut: '', reason: '' });
 
   const [lockOpen, setLockOpen] = useState(false);
   const [lockMode, setLockMode] = useState<'lock' | 'unlock'>('lock');
@@ -84,12 +85,10 @@ export default function MonthlyReconciliation() {
   const canManageLock = !!user && (user.isSuperAdmin || user.roleName === 'HR Administrator');
   const locked = data?.lock?.status === 'locked';
   const days: number = data?.days ?? 30;
-  const codes: any[] = meta.data?.attendanceCodes ?? [];
 
   function openDay(row: any, date: string, cell: any) {
     setDay({ row, date, cell });
     setForm({
-      statusCode: cell?.code ?? cell?.storedCode ?? 'P',
       firstIn: cell?.firstIn ? String(cell.firstIn).slice(11, 16) : '',
       lastOut: cell?.lastOut ? String(cell.lastOut).slice(11, 16) : '',
       remarks: '',
@@ -108,7 +107,6 @@ export default function MonthlyReconciliation() {
       await api.post('/attendance/recon/correct', {
         employeeId: day.row.employeeId,
         workDate: day.date,
-        statusCode: form.statusCode,
         firstIn: form.firstIn || null,
         lastOut: form.lastOut || null,
         remarks: form.remarks,
@@ -128,7 +126,6 @@ export default function MonthlyReconciliation() {
     setBulkForm({
       from: data?.from ?? '',
       to: data?.to ?? '',
-      statusCode: 'FP',
       firstIn: '',
       lastOut: '',
       reason: '',
@@ -155,7 +152,6 @@ export default function MonthlyReconciliation() {
         employeeIds: [...picked],
         from: bulkForm.from,
         to: bulkForm.to,
-        statusCode: bulkForm.statusCode,
         firstIn: bulkForm.firstIn || null,
         lastOut: bulkForm.lastOut || null,
         reason: bulkForm.reason,
@@ -473,20 +469,18 @@ export default function MonthlyReconciliation() {
 
             {canEdit ? (
               <div className="form-grid">
-                <Field label="Attendance status" required>
-                  <Select value={form.statusCode} onChange={(e) => setForm({ ...form, statusCode: e.target.value })}>
-                    {codes.map((c: any) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
-                  </Select>
-                </Field>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <Notice tone="info">
+                    Status, worked hours, late/early minutes and OT are set automatically from the IN and OUT times and the contractor rule.
+                  </Notice>
+                </div>
                 <Field label="IN time" hint="HH:MM"><Input value={form.firstIn} onChange={(e) => setForm({ ...form, firstIn: e.target.value })} placeholder="08:02" /></Field>
                 <Field label="OUT time" hint="HH:MM"><Input value={form.lastOut} onChange={(e) => setForm({ ...form, lastOut: e.target.value })} placeholder="17:05" /></Field>
                 <div style={{ gridColumn: '1 / -1' }}>
-                  <Field label="Remarks"><Input value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} /></Field>
+                  <RemarkChoice label="Remarks" value={form.remarks} onChange={(v) => setForm({ ...form, remarks: v })} />
                 </div>
                 <div style={{ gridColumn: '1 / -1' }}>
-                  <Field label="Reason for correction (mandatory, stored in audit trail)" required>
-                    <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Gate register verified by supervisor" />
-                  </Field>
+                  <RemarkChoice label="Reason for correction (mandatory, stored in audit trail)" required value={reason} onChange={setReason} />
                 </div>
               </div>
             ) : (
@@ -522,17 +516,15 @@ export default function MonthlyReconciliation() {
             <div className="form-grid">
               <DateField label="From date" required value={bulkForm.from} onChange={(v) => setBulkForm({ ...bulkForm, from: v })} />
               <DateField label="To date" required value={bulkForm.to} onChange={(v) => setBulkForm({ ...bulkForm, to: v })} />
-              <Field label="Attendance status" required>
-                <Select value={bulkForm.statusCode} onChange={(e) => setBulkForm({ ...bulkForm, statusCode: e.target.value })}>
-                  {codes.map((c: any) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
-                </Select>
-              </Field>
               <Field label="IN time (optional)" hint="HH:MM"><Input value={bulkForm.firstIn} onChange={(e) => setBulkForm({ ...bulkForm, firstIn: e.target.value })} /></Field>
               <Field label="OUT time (optional)"><Input value={bulkForm.lastOut} onChange={(e) => setBulkForm({ ...bulkForm, lastOut: e.target.value })} /></Field>
               <div style={{ gridColumn: '1 / -1' }}>
-                <Field label="One reason for the whole action" required>
-                  <TextArea value={bulkForm.reason} onChange={(e) => setBulkForm({ ...bulkForm, reason: e.target.value })} placeholder="e.g. Device down; gate register verified" />
-                </Field>
+                <Notice tone="info">
+                  Status is set automatically for each day from these times and the contractor rule. With no times, the day is marked absent.
+                </Notice>
+              </div>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <RemarkChoice label="One reason for the whole action" required value={bulkForm.reason} onChange={(v) => setBulkForm({ ...bulkForm, reason: v })} />
               </div>
             </div>
 
@@ -558,7 +550,7 @@ export default function MonthlyReconciliation() {
         ) : (
           <div className="stack">
             <Notice tone="warn">
-              Confirm: <strong>{bulkCount} row(s)</strong> will be set to <strong>{bulkForm.statusCode}</strong> from {bulkForm.from} to {bulkForm.to}.
+              Confirm: <strong>{bulkCount} row(s)</strong> will be recalculated from {bulkForm.from} to {bulkForm.to}. Without times, each day is marked absent.
             </Notice>
             <dl className="kv">
               <dt>Employees</dt><dd>{picked.size}</dd>

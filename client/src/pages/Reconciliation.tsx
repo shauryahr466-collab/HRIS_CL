@@ -20,8 +20,8 @@ import {
   Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StageBadge, StatCard, StatusBadge, TextArea, useToast,
 } from '../ui';
 import { bsDateLabel, dualDateTime } from '../bs';
-import { displayCode } from '../attendanceCodes';
 import DashboardStrip from '../components/DashboardStrip';
+import RemarkChoice from '../components/RemarkChoice';
 
 function ruleSnapshot(row: any) {
   try {
@@ -83,7 +83,6 @@ export default function Reconciliation() {
   const [forceRow, setForceRow] = useState<any>(null);
   const [forceIn, setForceIn] = useState('');
   const [forceOut, setForceOut] = useState('');
-  const [forceCode, setForceCode] = useState('P');
   const [forceReason, setForceReason] = useState('');
 
   const meta = useFetch<any>('/employees/options');
@@ -120,12 +119,8 @@ export default function Reconciliation() {
   function openDetail(row: any) {
     setDetail(row);
     setCorrection({
-      statusCode: displayCode(row.status_code),
       firstIn: row.first_in ? row.first_in.slice(11, 16) : '',
       lastOut: row.last_out ? row.last_out.slice(11, 16) : '',
-      otMinutes: row.ot_minutes,
-      lateMinutes: row.late_minutes,
-      earlyMinutes: row.early_minutes,
       remarks: row.remarks ?? '',
     });
     setReason('');
@@ -142,7 +137,9 @@ export default function Reconciliation() {
       await api.post('/attendance/recon/correct', {
         employeeId: detail.employee_id,
         workDate: detail.work_date,
-        ...correction,
+        firstIn: correction.firstIn || null,
+        lastOut: correction.lastOut || null,
+        remarks: correction.remarks,
         reason,
       });
       toast.success('Attendance corrected and sent back for approval');
@@ -234,7 +231,7 @@ export default function Reconciliation() {
           <Button size="sm" onClick={() => { setShiftRow(r); setShiftId(String(r.shift_id ?? '')); }}>Shift</Button>
           <Button size="sm" onClick={() => { setOtRow(r); setOtHours(String(Math.floor((r.ot_minutes ?? 0) / 60))); setOtMinutes(String((r.ot_minutes ?? 0) % 60)); setOtReason(''); }}>Supervisor OT</Button>
           {['MD', 'MI', 'SPF'].includes(r.status_code) || (r.punch_count % 2 === 1) ? (
-            <Button size="sm" onClick={() => { setForceRow(r); setForceIn(r.first_in ? r.first_in.slice(11, 16) : ''); setForceOut(r.last_out ? r.last_out.slice(11, 16) : ''); setForceCode(displayCode(r.status_code)); setForceReason(''); }}>Force</Button>
+            <Button size="sm" onClick={() => { setForceRow(r); setForceIn(r.first_in ? r.first_in.slice(11, 16) : ''); setForceOut(r.last_out ? r.last_out.slice(11, 16) : ''); setForceReason(''); }}>Force</Button>
           ) : null}
         </div>
       ),
@@ -273,8 +270,8 @@ export default function Reconciliation() {
     if (!forceReason.trim()) { toast.error('A reason is required'); return; }
     setBusy(true);
     try {
-      await api.post('/attendance/recon/correct', { employeeId: forceRow.employee_id, workDate: forceRow.work_date, statusCode: forceCode, firstIn: forceIn || undefined, lastOut: forceOut || undefined, reason: forceReason });
-      toast.success(`Force attendance saved: in ${forceIn || '—'}, out ${forceOut || '—'}, code ${forceCode}`);
+      const res = await api.post('/attendance/recon/correct', { employeeId: forceRow.employee_id, workDate: forceRow.work_date, firstIn: forceIn || null, lastOut: forceOut || null, force: true, reason: forceReason });
+      toast.success(`Force attendance saved: in ${forceIn || '—'}, out ${forceOut || '—'}, status ${res.statusCode ?? '—'}`);
       setForceRow(null);
       reload();
     } catch (err: any) { toast.error(err?.message ?? 'Could not force attendance'); }
@@ -453,23 +450,19 @@ export default function Reconciliation() {
 
             {has('reconciliation', 'edit') && !detail.is_locked ? (
               <div className="form-grid">
-                <Field label="Attendance status">
-                  <Select value={correction.statusCode} onChange={(e) => setCorrection({ ...correction, statusCode: e.target.value })}>
-                    {(meta.data?.attendanceCodes ?? []).map((c: any) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}
-                  </Select>
-                </Field>
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <Notice tone="info">
+                    Status, worked hours, late/early minutes and OT are set automatically from the IN and OUT times and the contractor rule.
+                    Leave a time empty to mark the day absent.
+                  </Notice>
+                </div>
                 <Field label="First IN" hint="HH:MM (overnight allowed)"><Input value={correction.firstIn} onChange={(e) => setCorrection({ ...correction, firstIn: e.target.value })} placeholder="08:02" /></Field>
                 <Field label="Last OUT"><Input value={correction.lastOut} onChange={(e) => setCorrection({ ...correction, lastOut: e.target.value })} placeholder="17:05" /></Field>
-                <Field label="OT minutes"><Input type="number" value={correction.otMinutes} onChange={(e) => setCorrection({ ...correction, otMinutes: Number(e.target.value) })} /></Field>
-                <Field label="Late minutes"><Input type="number" value={correction.lateMinutes} onChange={(e) => setCorrection({ ...correction, lateMinutes: Number(e.target.value) })} /></Field>
-                <Field label="Early-out minutes"><Input type="number" value={correction.earlyMinutes} onChange={(e) => setCorrection({ ...correction, earlyMinutes: Number(e.target.value) })} /></Field>
                 <div style={{ gridColumn: '1 / -1' }}>
-                  <Field label="Remarks"><Input value={correction.remarks} onChange={(e) => setCorrection({ ...correction, remarks: e.target.value })} /></Field>
+                  <RemarkChoice label="Remarks" value={correction.remarks} onChange={(v) => setCorrection({ ...correction, remarks: v })} />
                 </div>
                 <div style={{ gridColumn: '1 / -1' }}>
-                  <Field label="Reason for correction (mandatory, stored in audit trail)" required>
-                    <TextArea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Employee forgot to punch out; gate register verified by supervisor" />
-                  </Field>
+                  <RemarkChoice label="Reason for correction (mandatory, stored in audit trail)" required value={reason} onChange={setReason} />
                 </div>
               </div>
             ) : (
@@ -585,7 +578,7 @@ export default function Reconciliation() {
             <Field label="Hours"><Input type="number" value={otHours} onChange={(e) => setOtHours(e.target.value)} /></Field>
             <Field label="Minutes"><Input type="number" value={otMinutes} onChange={(e) => setOtMinutes(e.target.value)} /></Field>
           </div>
-          <Field label="Remark (required)"><TextArea value={otReason} onChange={(e) => setOtReason(e.target.value)} /></Field>
+          <RemarkChoice label="Remark (required)" required value={otReason} onChange={setOtReason} />
         </div>
       </Modal>
 
@@ -597,8 +590,8 @@ export default function Reconciliation() {
             <Field label="In time"><Input value={forceIn} onChange={(e) => setForceIn(e.target.value)} placeholder="HH:MM" /></Field>
             <Field label="Out time"><Input value={forceOut} onChange={(e) => setForceOut(e.target.value)} placeholder="HH:MM" /></Field>
           </div>
-          <Field label="Code"><Select value={forceCode} onChange={(e) => setForceCode(e.target.value)}>{(meta.data?.attendanceCodes ?? []).map((c: any) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</Select></Field>
-          <Field label="Reason (required)"><TextArea value={forceReason} onChange={(e) => setForceReason(e.target.value)} /></Field>
+          <Notice tone="info">The status is set automatically from the IN and OUT times. No time means absent.</Notice>
+          <RemarkChoice label="Reason (required)" required value={forceReason} onChange={setForceReason} />
         </div>
       </Modal>
     </div>

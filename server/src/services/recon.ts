@@ -5,6 +5,7 @@ import { badRequest, forbidden, HttpError, notFound } from '../lib/http';
 import { employeeScope } from '../lib/scope';
 import { broadcast } from '../realtime';
 import { assertDateUnlocked } from './monthLock';
+import { deriveDay, type DerivedDay } from './attendanceStatus';
 import type { AuthUser } from '../types';
 
 export type Stage = 'draft' | 'supervisor' | 'hod' | 'hr' | 'finalized';
@@ -160,6 +161,8 @@ export interface CorrectionPatch {
   earlyMinutes?: number;
   remarks?: string;
   shiftId?: number;
+  /** Mark the row as force attendance, e.g. when HR supplies the IN/OUT times. */
+  force?: boolean;
 }
 
 function combine(date: string, time: string | null | undefined): string | null {
@@ -216,6 +219,26 @@ export function correctAttendance(
     remarks: p.remarks !== undefined ? p.remarks : row.remarks,
     shift_id: p.shiftId ?? row.shift_id,
   };
+  // A changed IN or OUT time decides the status, the worked minutes, late and
+  // early minutes, and OT. The user does not pick a status for a corrected or
+  // forced day; the same rule the attendance engine uses does it.
+  const timesChanged =
+    (p.firstIn !== undefined && next.first_in !== row.first_in) ||
+    (p.lastOut !== undefined && next.last_out !== row.last_out);
+  let derived: DerivedDay | null = null;
+  if (timesChanged) {
+    derived = deriveDay({
+      employeeId: input.employeeId,
+      workDate: input.workDate,
+      shiftId: next.shift_id,
+      firstIn: next.first_in,
+      lastOut: next.last_out,
+    });
+    next.status_code = derived.statusCode;
+    next.late_minutes = derived.lateMinutes;
+    next.early_minutes = derived.earlyMinutes;
+    if (p.otMinutes === undefined) next.ot_minutes = derived.otMinutes;
+  }
   if (p.otMinutes !== undefined && (row.bio_ot_minutes === null || row.bio_ot_minutes === undefined)) {
     run(`UPDATE attendance_daily SET bio_ot_minutes = ? WHERE id = ?`, row.ot_minutes, row.id);
     row.bio_ot_minutes = row.ot_minutes;
@@ -223,9 +246,9 @@ export function correctAttendance(
   if (next.status_code && !get('SELECT code FROM attendance_codes WHERE code = ?', next.status_code)) {
     throw badRequest(`Unknown attendance status code: ${next.status_code}`);
   }
-  const nextForce = next.status_code === 'FP' ? 1 : 0;
-  let worked = row.worked_minutes;
-  if (next.first_in && next.last_out) {
+  const nextForce = p.force || p.statusCode === 'FP' || row.is_force ? 1 : 0;
+  let worked = derived ? derived.workedMinutes : row.worked_minutes;
+  if (!derived && next.first_in && next.last_out) {
     const a = new Date(next.first_in.replace(' ', 'T')).getTime();
     let b = new Date(next.last_out.replace(' ', 'T')).getTime();
     if (b <= a) b += 86400000; // overnight shift
@@ -302,7 +325,7 @@ export function correctAttendance(
     remarks: input.reason.trim(),
   });
   broadcast('attendance.corrected', { employeeId: input.employeeId, workDate: input.workDate });
-  return { ok: true, changes: changes.length };
+  return { ok: true, changes: changes.length, statusCode: next.status_code, workedMinutes: worked };
 }
 
 const STAGE_PERMISSION: Record<string, string> = {

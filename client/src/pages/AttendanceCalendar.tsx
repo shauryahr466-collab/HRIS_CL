@@ -14,6 +14,7 @@ import { displayLabel } from '../attendanceCodes';
 import { Button, Card, Input, Modal, Notice, PageHeader, Select, Spinner, TextArea, useToast } from '../ui';
 import { useAuth } from '../auth';
 import { api } from '../api';
+import RemarkChoice from '../components/RemarkChoice';
 
 const WEEKDAYS = [
   { ne: 'आइत', short: 'आ', en: 'SUN' },
@@ -128,7 +129,6 @@ export default function AttendanceCalendar() {
   const [forceRow, setForceRow] = useState<any>(null);
   const [forceIn, setForceIn] = useState('');
   const [forceOut, setForceOut] = useState('');
-  const [forceCode, setForceCode] = useState('P');
   const [forceReason, setForceReason] = useState('');
   const [requestSearch, setRequestSearch] = useState('');
   const [requestKind, setRequestKind] = useState('all');
@@ -260,7 +260,7 @@ export default function AttendanceCalendar() {
     if (!forceRow) return;
     if (!forceReason.trim()) { toast.error('A reason is required'); return; }
     try {
-      await api.post('/attendance/recon/correct', { employeeId: forceRow.employeeId, workDate: forceRow.date, statusCode: forceCode, firstIn: forceIn || undefined, lastOut: forceOut || undefined, reason: forceReason });
+      await api.post('/attendance/recon/correct', { employeeId: forceRow.employeeId, workDate: forceRow.date, firstIn: forceIn || null, lastOut: forceOut || null, force: true, reason: forceReason });
       toast.success(`Force attendance saved`);
       setForceRow(null);
       reload();
@@ -598,7 +598,7 @@ export default function AttendanceCalendar() {
                       <div className="row" style={{ gap: 4, marginTop: 6 }}>
                         <Button size="sm" onClick={() => { setShiftRow({ employeeId: entry.employeeId, date: selectedDay.date, shift: entry.shiftCode }); setShiftId(''); }}>Shift</Button>
                         <Button size="sm" onClick={() => { setOtRow({ employeeId: entry.employeeId, date: selectedDay.date, ot: entry.otMinutes }); setOtHours(String(Math.floor(entry.otMinutes / 60))); setOtMinutes(String(entry.otMinutes % 60)); setOtReason(''); }}>Supervisor OT</Button>
-                        <Button size="sm" onClick={() => { setForceRow({ employeeId: entry.employeeId, date: selectedDay.date }); setForceIn(entry.firstIn ?? ''); setForceOut(entry.lastOut ?? ''); setForceCode('P'); setForceReason(''); }}>Force</Button>
+                        <Button size="sm" onClick={() => { setForceRow({ employeeId: entry.employeeId, date: selectedDay.date }); setForceIn(entry.firstIn ?? ''); setForceOut(entry.lastOut ?? ''); setForceReason(''); }}>Force</Button>
                       </div>
                     ) : null}
                     {entry.changedBy ? <p className="small muted">Changed by {entry.changedBy} at {entry.changedAt}: {entry.changeReason}</p> : null}
@@ -809,8 +809,8 @@ export default function AttendanceCalendar() {
             <label className="field"><span className="field-label">In time</span><Input value={forceIn} onChange={(e) => setForceIn(e.target.value)} placeholder="HH:MM" /></label>
             <label className="field"><span className="field-label">Out time</span><Input value={forceOut} onChange={(e) => setForceOut(e.target.value)} placeholder="HH:MM" /></label>
           </div>
-          <label className="field"><span className="field-label">Code</span><Select value={forceCode} onChange={(e) => setForceCode(e.target.value)}>{(meta.data?.attendanceCodes ?? []).map((c: any) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</Select></label>
-          <label className="field"><span className="field-label">Reason (required)</span><TextArea value={forceReason} onChange={(e) => setForceReason(e.target.value)} /></label>
+          <p className="small muted">The status is set automatically from the IN and OUT times. No time means absent.</p>
+          <RemarkChoice label="Reason (required)" required value={forceReason} onChange={setForceReason} />
         </div>
       </Modal>
     </div>
