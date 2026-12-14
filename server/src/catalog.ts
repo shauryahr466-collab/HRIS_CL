@@ -222,6 +222,19 @@ export const SEED_ROLES: SeedRole[] = [
     },
   },
   {
+    name: 'Security Head',
+    description: 'Views devices, punches and muster. No wages, salary, contractor rules, settings or bills.',
+    isSystem: true,
+    isSuperAdmin: false,
+    dataScope: 'all',
+    permissions: {
+      dashboard: ['view'],
+      devices: ['view'],
+      biometric: ['view'],
+      muster: ['view'],
+    },
+  },
+  {
     name: 'Auditor / Read Only',
     description: 'Read-only access to all records plus audit history visibility.',
     isSystem: true,
@@ -282,4 +295,6 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   session_hours: '12',
   muster_signatories: JSON.stringify({ preparedBy: 'HR Officer', checkedBy: 'HR Manager', approvedBy: 'Plant Head' }),
   late_early_report_threshold: '0',
+  device_sync_interval_minutes: '15',
+  time_tolerance_minutes: '15',
 };

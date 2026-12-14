@@ -113,13 +113,38 @@ Rules:
 - Force Attendance can mark many employees and many days as FP in one action,
   with one reason.
 - Mismatch view shows only the days where biometric, manual and contractor
-  claim differ.
-- The contractor claim upload reads the contractor's own Excel sheet, compares
-  it with biometric attendance, and shows the differences per employee.
-- A month lock stops every edit. Only the HR officer (Admin) may edit a locked
-  month. Unlock needs a reason and is audited.
-- The monthly summary shows present, absent, half days, weekly offs, leave,
-  force present and payable days.
+  claim differ. Biometric means the status before the first manual status
+  change. Every row gives a plain reason and the worker name opens the detail
+  page.
+- The contractor claim upload reads the contractor's own .xlsx or .csv sheet.
+  The first upload maps columns and saves that mapping per contractor, so the
+  next upload of the same layout needs no mapping. The preview shows the row
+  count before the save. Every row is checked first; a bad file, unknown worker
+  or wrong column writes nothing. A new upload for the same contractor and month
+  replaces the old claim only after full validation. A locked month rejects an
+  upload.
+- The monthly reconciliation grid has one row per employee and one column per
+  day. Filters: contractor, work location, department and name. Every employee
+  name links to the employee detail page. Cells show only P, A, H, WO, PH, L and
+  FP, and the screen shows a legend.
+- Clicking a grid cell opens the same correction popup as the daily screen: it
+  shows the original biometric punches, the rule used, status, IN/OUT and a
+  mandatory reason. A save writes the old and new values to the audit trail.
+- Bulk Force Attendance selects many employees and a date range, one status,
+  optional IN/OUT and one reason. It shows a confirm step with the exact number
+  of rows, then a success or error message.
+- A month lock stops every edit: correction, bulk force attendance and
+  reprocessing. The lock is one row per AD year and month (not per contractor).
+  The screen shows who locked the month and when. Only HR Administrator may lock
+  or unlock a month; Super Admin keeps the system-level override. Unlock needs a
+  reason and is audited. A locked day below a month lock still keeps its own day
+  lock.
+- The monthly summary shows present, absent, half days, weekly offs, paid
+  holidays, leave, force present, OT hours and paid days. Excel export writes
+  two sheets, Grid and Summary, using the filters on screen.
+- Employee names are links to the employee detail page on the month grid, daily
+  reconciliation, late/early, muster, biometric, OT reconciliation and force
+  attendance tables.
 
 ## 6. Per-contractor rules
 
@@ -143,6 +168,33 @@ no rule exists at all, the plant defaults shown on the page apply.
 No contractor rule may be hardcoded in a route, service, report or export.
 Read it for the employee's contractor. Own staff use the plant defaults, marked
 as such.
+
+### Rule fallback order (step 2.4)
+
+The attendance engine tries these in order and stops at the first match:
+
+1. `contractor_rules` for the employee's contractor and exact work location
+   (Factory or Mines).
+2. `contractor_rules` for the same contractor with work location `All`.
+3. The plant/shift defaults used before contractor rules existed:
+   `shifts.min_hours`, `shifts.half_day_hours`, late grace from the shift or
+   `settings.default_grace_late`, and `shifts.ot_after_minutes`.
+
+The order is written in `server/src/services/ruleResolver.ts` and in this file.
+A worker with no rule gets exactly the old result: no OT rounding and no
+monthly limit.
+
+- Rule grace minutes apply to late arrival only. Early-out keeps the shift
+  setting. A stored biometric punch is never changed.
+- Allowed shifts and the monthly OT limit are warnings only. They are shown on
+  the day and never block processing or reduce OT.
+- OT rounding (none / 15 / 30 minutes) applies only when a rule is used.
+- Weekly-off and holiday pay come from the rule when one exists; every other
+  status keeps the pay factor from the attendance code master.
+- Each calculated day stores the rule id, rule source, a snapshot of the values
+  used, the paid factor and any warning, so the attendance screen can show why
+  the day came out as it did. Corrections keep the reason requirement, the
+  original biometric value and the audit row.
 
 ## 7. Shift and OT rules (Module 3)
 

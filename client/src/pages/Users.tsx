@@ -17,7 +17,8 @@ export default function Users() {
   const meta = useFetch<any>('/employees/options');
 
   const [userModal, setUserModal] = useState<{ mode: 'create' | 'edit'; row?: any } | null>(null);
-  const [userForm, setUserForm] = useState<any>({ username: '', fullName: '', password: '', roleId: '', employeeId: '', email: '', phone: '', isActive: true });
+  const [employeeSearch, setEmployeeSearch] = useState('');
+  const [userForm, setUserForm] = useState<any>({ username: '', fullName: '', password: '', roleId: '', employeeId: '', email: '', phone: '', isActive: true, scopeContractors: [], scopeLocations: [], scopeDepartments: [] });
   const [pwdModal, setPwdModal] = useState<any>(null);
   const [newPwd, setNewPwd] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,8 +46,9 @@ export default function Users() {
   async function saveUser() {
     setBusy(true);
     try {
-      if (userModal?.mode === 'edit') await api.put(`/users/${userModal.row.id}`, userForm);
-      else await api.post('/users', userForm);
+      const payload = { ...userForm, scopeContractors: userForm.scopeContractors ?? [], scopeLocations: userForm.scopeLocations ?? [], scopeDepartments: userForm.scopeDepartments ?? [] };
+      if (userModal?.mode === 'edit') await api.put(`/users/${userModal.row.id}`, payload);
+      else await api.post('/users', payload);
       toast.success(userModal?.mode === 'edit' ? 'User updated' : 'User created');
       setUserModal(null);
       users.reload();
@@ -97,13 +99,13 @@ export default function Users() {
         title="User & Role Management"
         subtitle="Backend-enforced permissions at module and action level. Super Admin controls every role, module and user."
         actions={tab === 'users' && has('users', 'create') ? (
-          <Button variant="primary" onClick={() => { setUserForm({ username: '', fullName: '', password: '', roleId: String(roles.data?.rows?.find((r: any) => !r.is_super_admin)?.id ?? ''), employeeId: '', email: '', phone: '', isActive: true }); setUserModal({ mode: 'create' }); }}>
+          <Button variant="primary" onClick={() => { setUserForm({ username: '', fullName: '', password: '', roleId: String(roles.data?.rows?.find((r: any) => !r.is_super_admin)?.id ?? ''), employeeId: '', email: '', phone: '', isActive: true, scopeContractors: [], scopeLocations: [], scopeDepartments: [] }); setUserModal({ mode: 'create' }); }}>
             + New User
           </Button>
         ) : null}
       />
 
-      <Tabs active={tab} onChange={setTab} tabs={[{ key: 'users', label: 'Users' }, { key: 'roles', label: 'Roles & Permissions' }, { key: 'modules', label: 'Module Management' }]} />
+      <Tabs active={tab} onChange={setTab} tabs={[{ key: 'users', label: 'Users' }, { key: 'roles', label: 'Roles & Permissions' }, { key: 'modules', label: 'Module Management' }, { key: 'permissiontable', label: 'Permission Table' }]} />
 
       {tab === 'users' ? (
         <Card pad={false}>
@@ -123,7 +125,11 @@ export default function Users() {
                     <td>
                       <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
                         {has('users', 'edit') ? <Button size="sm" onClick={() => {
-                          setUserForm({ username: u.username, fullName: u.full_name, password: '', roleId: String(u.role_id), employeeId: u.employee_id ?? '', email: u.email ?? '', phone: u.phone ?? '', isActive: !!u.is_active });
+                          setUserForm({ username: u.username, fullName: u.full_name, password: '', roleId: String(u.role_id), employeeId: u.employee_id ?? '', email: u.email ?? '', phone: u.phone ?? '', isActive: !!u.is_active,
+                            scopeContractors: (() => { try { return JSON.parse(u.scope_contractors || '[]'); } catch { return []; } })(),
+                            scopeLocations: (() => { try { return JSON.parse(u.scope_locations || '[]'); } catch { return []; } })(),
+                            scopeDepartments: (() => { try { return JSON.parse(u.scope_departments || '[]'); } catch { return []; } })(),
+                          });
                           setUserModal({ mode: 'edit', row: u });
                         }}>Edit</Button> : null}
                         {has('users', 'manage_users') ? <Button size="sm" variant="ghost" onClick={() => setPwdModal(u)}>Reset password</Button> : null}
@@ -246,6 +252,23 @@ export default function Users() {
         </Card>
       ) : null}
 
+      {tab === 'permissiontable' ? (
+        <Card>
+          <table className="data-table">
+            <thead><tr><th>Role</th><th>Can see</th><th>Can do</th></tr></thead>
+            <tbody>
+              <tr><td>Admin</td><td>Everything</td><td>Everything, including user and role management</td></tr>
+              <tr><td>Management</td><td>All modules and reports</td><td>View and approve where allowed; no user or role changes</td></tr>
+              <tr><td>Security Head</td><td>Devices, punches, muster for their scope</td><td>View only; no salary, wage or bill changes</td></tr>
+              <tr><td>HOD</td><td>Their department only</td><td>Approve OT and employee changes for their department</td></tr>
+              <tr><td>HR Administrator</td><td>All HR data in scope</td><td>Full HR edit, approve and lock months</td></tr>
+              <tr><td>HR Officer</td><td>All HR data in scope</td><td>Enter and send for approval; no final approve</td></tr>
+              <tr><td>Viewer</td><td>Reports and dashboard only</td><td>View only</td></tr>
+            </tbody>
+          </table>
+        </Card>
+      ) : null}
+
       <Modal open={!!userModal} title={userModal?.mode === 'edit' ? `Edit user · ${userModal?.row?.username}` : 'New user'} onClose={() => setUserModal(null)}
         footer={<><Button onClick={() => setUserModal(null)}>Cancel</Button><Button variant="primary" loading={busy} onClick={saveUser} disabled={!userForm.fullName || !userForm.roleId || (userModal?.mode === 'create' && (!userForm.username || !userForm.password))}>Save user</Button></>}>
         <div className="form-grid">
@@ -263,9 +286,10 @@ export default function Users() {
             </Select>
           </Field>
           <Field label="Linked employee (optional)">
+            <Input placeholder="Search by name or code" value={employeeSearch} onChange={(e) => setEmployeeSearch(e.target.value)} />
             <Select value={userForm.employeeId} onChange={(e) => setUserForm({ ...userForm, employeeId: e.target.value })}>
               <option value="">—</option>
-              {(meta.data?.supervisors ?? []).map((e: any) => <option key={e.id} value={e.id}>{e.emp_code} · {e.name}</option>)}
+              {(meta.data?.supervisors ?? []).filter((e: any) => `${e.emp_code} ${e.name}`.toLowerCase().includes(employeeSearch.toLowerCase())).map((e: any) => <option key={e.id} value={e.id}>{e.emp_code} · {e.name}</option>)}
             </Select>
           </Field>
           <Field label="Email"><Input value={userForm.email} onChange={(e) => setUserForm({ ...userForm, email: e.target.value })} /></Field>
@@ -278,6 +302,45 @@ export default function Users() {
               </Select>
             </Field>
           ) : null}
+          <div style={{ gridColumn: '1 / -1' }}>
+            <Field label="Scope locations"><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              {['All', 'Factory', 'Mines'].map((loc) => (
+                <label key={loc} className="row" style={{ gap: 4 }}>
+                  <input type="checkbox" checked={(userForm.scopeLocations ?? []).includes(loc)} onChange={(e) => {
+                    const cur = userForm.scopeLocations ?? [];
+                    setUserForm({ ...userForm, scopeLocations: e.target.checked ? [...cur, loc] : cur.filter((x: string) => x !== loc) });
+                  }} />
+                  <span>{loc}</span>
+                </label>
+              ))}
+            </div></Field>
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <Field label="Scope departments"><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              {(meta.data?.departments ?? []).map((d: any) => (
+                <label key={d.id} className="row" style={{ gap: 4 }}>
+                  <input type="checkbox" checked={(userForm.scopeDepartments ?? []).includes(d.id)} onChange={(e) => {
+                    const cur = userForm.scopeDepartments ?? [];
+                    setUserForm({ ...userForm, scopeDepartments: e.target.checked ? [...cur, d.id] : cur.filter((x: number) => x !== d.id) });
+                  }} />
+                  <span>{d.name}</span>
+                </label>
+              ))}
+            </div></Field>
+          </div>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <Field label="Scope contractors"><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              {(meta.data?.contractors ?? []).map((c: any) => (
+                <label key={c.id} className="row" style={{ gap: 4 }}>
+                  <input type="checkbox" checked={(userForm.scopeContractors ?? []).includes(c.id)} onChange={(e) => {
+                    const cur = userForm.scopeContractors ?? [];
+                    setUserForm({ ...userForm, scopeContractors: e.target.checked ? [...cur, c.id] : cur.filter((x: number) => x !== c.id) });
+                  }} />
+                  <span>{c.name}</span>
+                </label>
+              ))}
+            </div></Field>
+          </div>
         </div>
       </Modal>
 

@@ -1,19 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import FilterTag from '../components/FilterTag';
 import { download, hours, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Column, DataTable, DateField, PageHeader, Pagination, Select, StatCard, StatusBadge } from '../ui';
-import { bsDateShort } from '../bs';
+import { bsDateLabel } from '../bs';
+import DashboardStrip from '../components/DashboardStrip';
 
 export default function LateEarly() {
   const { has } = useAuth();
-  const [mode, setMode] = useState<'late' | 'early'>('late');
-  const [from, setFrom] = useState(today());
-  const [to, setTo] = useState(today());
+  const [searchParams] = useSearchParams();
+  const [mode, setMode] = useState<'late' | 'early'>((searchParams.get('mode') as 'late' | 'early') || 'late');
+  const [from, setFrom] = useState(searchParams.get('from') || today());
+  const [to, setTo] = useState(searchParams.get('to') || today());
   const [departmentId, setDepartmentId] = useState('');
   const [page, setPage] = useState(1);
   const pageSize = 100;
   const meta = useFetch<any>('/employees/options');
+  const stripPath = `/late-early/strip?from=${from}&to=${to}`;
+  const { data: strip } = useFetch<any>(stripPath);
   const path = useMemo(() => `/analysis/late-early${qs({ mode, from, to, departmentId, page, pageSize })}`, [mode, from, to, departmentId, page]);
   const { data, loading } = useFetch<any>(path);
 
@@ -21,9 +27,9 @@ export default function LateEarly() {
 
   const minutesKey = mode === 'late' ? 'late_minutes' : 'early_minutes';
   const columns: Column<any>[] = [
-    { key: 'work_date', header: 'Date (AD / BS)', render: (r) => (<span className="nowrap">{r.work_date}<br /><span className="small muted">{bsDateShort(r.work_date)} BS</span></span>) },
+    { key: 'work_date', header: 'Date (BS / AD)', render: (r) => (<span className="nowrap">{bsDateLabel(r.work_date)}<br /><span className="small muted">{r.work_date}</span></span>) },
     { key: 'emp_code', header: 'Employee Code' },
-    { key: 'employee_name', header: 'Employee Name' },
+    { key: 'employee_name', header: 'Employee Name', render: (r) => <Link to={`/employees/${r.employee_id}`}>{r.employee_name}</Link> },
     { key: 'department', header: 'Department' },
     { key: 'shift', header: 'Shift' },
     { key: 'first_in', header: 'First IN', render: (r) => (r.first_in ? r.first_in.slice(11, 16) : '—') },
@@ -41,6 +47,13 @@ export default function LateEarly() {
 
   return (
     <div className="stack">
+      
+    <DashboardStrip items={strip ? [
+        { label: 'Late', value: strip.late, to: '/late-early' },
+        { label: 'Early', value: strip.early, to: '/late-early' },
+        { label: 'Both', value: strip.both, to: '/late-early' },
+      ] : []} />
+
       <PageHeader
         title="Late-In / Early-Out Analysis"
         subtitle="Grace periods are per shift: late-in and early-out are calculated separately and never combined."
@@ -78,6 +91,7 @@ export default function LateEarly() {
         </label>
       </div>
 
+      <FilterTag label={`${mode === 'late' ? 'Late-in' : 'Early-out'} — ${from} to ${to}`} count={data?.total ?? data?.rows?.length} onClear={() => { setFrom(today()); setTo(today()); }} />
       <Card pad={false}>
         <DataTable columns={columns} rows={data?.rows ?? []} loading={loading} rowKey={(r) => `${r.employee_id}:${r.work_date}`} compact empty="No exceptions found for this period" />
         <div style={{ padding: '0 12px' }}>

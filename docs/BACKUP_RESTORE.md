@@ -1,59 +1,46 @@
 # Backup and restore
 
-## How backups work
+## Backup
 
-- Backups are created with SQLite `VACUUM INTO`, so they are consistent even while the server is running.
-- Every backup is verified with `PRAGMA integrity_check` before it is recorded. A failed check marks the
-  file **corrupt** and it cannot be restored.
-- Types: `auto` (scheduler), `manual` (UI or `scripts\backup-now.bat`), `pre-restore` (safety copy made
-  automatically before any restore).
-
-Location:
-
-```
-%PROGRAMDATA%\AttendanceSystem\backups\attendance-YYYYMMDD-HHMMSSmmm-xxxx-<type>.db
-```
-
-Automatic backups are controlled in **System Configuration → Backup & sessions**:
-enable/disable, interval in hours, and how many automatic backups to keep. Manual backups are never
-pruned automatically. Take one before every Excel bulk import, device change or application update.
-
-## Manual backup
-
-- UI: **Backup & Restore → Create Backup Now** (shows integrity result).
-- Command line: `scripts\backup-now.bat` (or `npm run backup` after a build).
-
-Schedule it with Windows Task Scheduler to run daily to a second disk, for example:
-
-```
-node C:\AttendanceSystem\dist-server\db\backup-cli.js
-```
+1. Run `npm run backup`.
+2. It writes a dated copy of the database to the backup folder.
+3. It keeps 7 daily, 8 weekly and 12 monthly copies.
+4. It checks the copy is not corrupt.
+5. It copies to a Google Drive folder if one is set in `backup.config.json`.
+6. If no folder is set, it skips the copy and prints a message.
 
 ## Restore
 
-1. **Backup & Restore** → choose a backup → **Restore**.
-2. Type `RESTORE` to confirm.
-3. The system creates a pre-restore safety copy, verifies the chosen file, replaces the database,
-   re-runs migrations and checks integrity.
-4. All clients must refresh (sessions refer to the restored data; anyone mid-edit should reload).
+1. Run `npm run restore -- <backup-file>`.
+2. It backs up the current database first.
+3. Then it puts the backup in place.
+4. Restart the app.
 
-Restore is refused if the file is missing or fails integrity verification. Restores are written to the
-audit trail together with the safety copy name.
+## Weekly export
 
-## Disaster recovery (server lost)
+1. Run `npm run weekly-export`.
+2. It saves a weekly Excel file to the backup folder.
 
-1. Install the application on the new server PC (same or newer version).
-2. Stop the server.
-3. Copy the newest good backup to `%PROGRAMDATA%\AttendanceSystem\data\attendance.db`
-   (delete `attendance.db-wal` and `attendance.db-shm` if present).
-4. Start the server — migrations run automatically.
-5. Check **Backup & Restore → Integrity Check**, then verify a few known days in Reconciliation and the
-   muster roll.
-6. Log in as Super Admin, confirm users/roles, and re-enter the device IP addresses if the network changed.
+## Next day test after a restart
 
-## What a backup contains
+1. Open the app from the boss's computer.
+2. Log in.
+3. Open the month view.
+4. Add one correction without a punch.
+5. Save it and check the message.
+6. Export one Excel file.
 
-The complete database: employees, raw punches, attendance, reconciliation and approvals, rosters,
-leaves, force attendance, users/roles/permissions, settings and audit history. Uploaded Excel files are
-kept separately under `uploads\` and are not inside the `.db` — archive that folder too if you need the
-original import files.
+## Automatic daily backup (Windows Task Scheduler)
+
+1. Open Task Scheduler → Create Task.
+2. General: Name = "Attendance Backup"; Run whether user is logged on or not; Run with highest privileges.
+3. Triggers:
+   - Daily at 22:00 for the backup: `npm run backup`.
+   - Weekly, Saturday at 23:00 for the export: `npm run weekly-export`.
+4. Actions:
+   - Program: `cmd.exe`
+   - Arguments: `/c cd /d C:\AttendanceApp && npm run backup`
+   - Start in: `C:\AttendanceApp`
+5. Settings: Allow task to be run on demand; if the task fails, restart every 10 minutes, up to 3 times.
+
+The backup script writes one line to `backups/backup.log` on each run and stores the last successful backup time in the database. You can see the last backup on the Backup & Restore page.

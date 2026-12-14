@@ -108,4 +108,5 @@ export const hours = (minutes?: number | null) => {
 };
 /** Business date (Nepal), so a UTC browser never defaults to yesterday. */
 export const today = () => businessDate(new Date().toISOString());
-export const money = (n: number) => n.toLocaleString('en-IN');
+/** One money format for every screen. The rule lives in shared/money.ts. */
+export { money, moneyOrDash } from '../../shared/money';

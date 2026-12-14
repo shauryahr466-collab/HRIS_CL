@@ -35,6 +35,7 @@ export interface MusterRow {
     paidLeave: number;
     unpaidLeave: number;
     missingPunch: number;
+    corrected: number;
     halfDay: number;
     forceAttendance: number;
     otMinutes: number;
@@ -58,6 +59,7 @@ export interface MusterFilters {
   departmentId?: number;
   employeeId?: number;
   shiftId?: number;
+  contractorId?: number;
 }
 
 export function musterData(filters: MusterFilters, user?: AuthUser) {
@@ -87,11 +89,21 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
     where.push('e.shift_id = ?');
     params.push(filters.shiftId);
   }
+  if (filters.contractorId) {
+    where.push('e.contractor_id = ?');
+    params.push(filters.contractorId);
+  }
   const scope = employeeScope(user, 'e');
   if (scope.sql) {
     where.push(scope.sql.replace(/^\s*AND\s*/, ''));
     params.push(...scope.params);
   }
+  const sc = user?.scopeContractors ?? [];
+  const sl = user?.scopeLocations ?? [];
+  const sd = user?.scopeDepartments ?? [];
+  if (sc.length) { where.push('e.contractor_id IN (' + sc.map(() => '?').join(',') + ')'); params.push(...sc); }
+  if (sl.length && !sl.includes('All')) { where.push('e.work_location IN (' + sl.map(() => '?').join(',') + ')'); params.push(...sl); }
+  if (sd.length) { where.push('e.department_id IN (' + sd.map(() => '?').join(',') + ')'); params.push(...sd); }
 
   const employees = all<any>(
     `SELECT e.id, e.emp_code, e.name, e.designation, e.section, e.category, e.status,
@@ -106,10 +118,10 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
   );
 
   const empIds = employees.map((e) => e.id);
-  const attendance = empIds.length
+        const attendance = empIds.length
     ? all<any>(
         `SELECT a.employee_id, a.work_date, a.status_code, a.late_minutes, a.early_minutes,
-                COALESCE(o.final_ot_minutes, a.ot_minutes) AS ot_minutes, a.worked_minutes
+                COALESCE(o.final_ot_minutes, a.ot_minutes) AS ot_minutes, a.worked_minutes, a.paid_factor, a.is_manual
            FROM attendance_daily a
            LEFT JOIN overtime_recon o ON o.employee_id = a.employee_id AND o.work_date = a.work_date AND o.status = 'approved'
           WHERE a.work_date >= ? AND a.work_date <= ?
@@ -147,6 +159,7 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
         paidLeave: 0,
         unpaidLeave: 0,
         missingPunch: 0,
+        corrected: 0,
         halfDay: 0,
         forceAttendance: 0,
         otMinutes: 0,
@@ -163,7 +176,7 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
       const stored = codes.get(a.status_code);
       // The stored code is never rewritten. All display uses the official
       // seven codes through the one shared alias map.
-      const shown = displayCode(a.status_code);
+      const shown = displayCode(a.status_code) === 'P' && Number(a.ot_minutes ?? 0) > 0 ? 'P+OT' : displayCode(a.status_code);
       const info = codeInfo(a.status_code);
       row.days[a.work_date] = {
         code: shown,
@@ -177,7 +190,7 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
       };
       row.totals.markedDays++;
       row.totals.counts[shown] = (row.totals.counts[shown] ?? 0) + 1;
-      row.totals.paidDays += Number(stored?.paid_factor ?? 0);
+      row.totals.paidDays += Number(a.paid_factor ?? stored?.paid_factor ?? 0);
       row.totals.otMinutes += a.ot_minutes;
       row.totals.workedMinutes += a.worked_minutes;
       if (a.late_minutes > 0) row.totals.lateDays++;
@@ -190,6 +203,7 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
       if (shown === 'L') row.totals.paidLeave++;
       if (a.status_code === 'UL') row.totals.unpaidLeave++;
       if (a.status_code === 'MP') row.totals.missingPunch++;
+      if (a.is_manual) row.totals.corrected++;
       if (shown === 'FP') row.totals.forceAttendance++;
     }
     row.totals.paidDays = Math.round(row.totals.paidDays * 100) / 100;

@@ -24,6 +24,19 @@ const GROUPS: Array<{ title: string; description: string; fields: Array<{ key: s
       { key: 'holiday_work_status', label: 'Status when working on a public holiday', type: 'select', options: [['PPH', 'PPH — Present in Public Holiday'], ['PH', 'PH — Public Holiday'], ['OD', 'OD — Official Duty']] },
       { key: 'attendance_processing_days', label: 'Default processing window (days)', type: 'number' },
       { key: 'initial_sync_days', label: 'First device sync history (days)', type: 'number', hint: 'How far back the first download goes' },
+      { key: 'time_tolerance_minutes', label: 'Cross verification time tolerance (minutes)', type: 'number', hint: 'In or out times closer than this are not flagged. Default 15' },
+    ],
+  },
+  {
+    title: 'Device sync',
+    description: 'How often the server pulls new punches from the devices. Off stops the automatic pull; Sync now still works.',
+    fields: [
+      {
+        key: 'device_sync_interval_minutes',
+        label: 'Sync interval',
+        type: 'select',
+        options: [['15', 'Every 15 minutes'], ['5', 'Every 5 minutes'], ['60', 'Every 60 minutes'], ['0', 'Off']],
+      },
     ],
   },
   {

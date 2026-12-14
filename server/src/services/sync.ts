@@ -85,11 +85,16 @@ export async function syncDevice(deviceId: number, trigger: 'manual' | 'auto' | 
   }
   running.add(deviceId);
   const startedAt = new Date().toISOString();
+  // Who started the run: the signed-in user, or the schedule when it runs alone.
+  const starter = user?.username ?? (trigger === 'auto' || trigger === 'push' || trigger === 'login' ? 'schedule' : null);
   const log = run(
-    `INSERT INTO device_sync_logs (device_id, trigger_type, started_at, status) VALUES (?, ?, ?, 'running')`,
+    `INSERT INTO device_sync_logs (device_id, trigger_type, started_at, status, user_id, username)
+     VALUES (?, ?, ?, 'running', ?, ?)`,
     deviceId,
     trigger,
     startedAt,
+    user?.id ?? null,
+    starter,
   );
   const logId = log.lastInsertRowid;
 
@@ -130,7 +135,10 @@ export async function syncDevice(deviceId: number, trigger: 'manual' | 'auto' | 
 
     const finishedAt = new Date().toISOString();
     const now = new Date();
-    const next = new Date(now.getTime() + (device.sync_interval_minutes || 5) * 60000);
+    // The system setting wins over the per-device value. 0 means the schedule is off.
+    const systemInterval = Number(settingsMap().device_sync_interval_minutes ?? 15);
+    const intervalMinutes = Number.isFinite(systemInterval) && systemInterval > 0 ? systemInterval : device.sync_interval_minutes || 5;
+    const next = new Date(now.getTime() + intervalMinutes * 60000);
 
     run(
       `UPDATE devices SET connection_status = 'connected', last_status_at = ?, last_sync_at = ?, last_error = NULL,
@@ -250,6 +258,9 @@ export async function syncDevicesOnSignIn(): Promise<{ devices: number; inserted
 }
 
 export async function syncDueDevices(): Promise<SyncResult[]> {
+  // "Off" stops the automatic pull. A manual Sync now always works.
+  const interval = Number(settingsMap().device_sync_interval_minutes ?? 15);
+  if (!Number.isFinite(interval) || interval <= 0) return [];
   const now = new Date().toISOString();
   const due = all<DeviceRow>(
     `SELECT * FROM devices WHERE is_enabled = 1 AND protocol <> 'push'

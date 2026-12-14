@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get, run } from '../db';
-import { requireAuth, requirePermission } from '../auth';
+import { requireAuth, requireMonthControl, requirePermission } from '../auth';
 import { ah, badRequest, notFound, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
 import { attendanceCodes, processAttendance } from '../services/attendance';
@@ -8,9 +8,12 @@ import { attendanceCalendar } from '../services/attendanceCalendar';
 import { adjustmentsFor, approveAttendance, correctAttendance, listRecon, reopenAttendance } from '../services/recon';
 import { employeeScope } from '../lib/scope';
 import { remapPunches, unmatchedDeviceUsers } from '../services/punches';
+import { monthGrid } from '../services/monthlyGrid';
+import { bulkForceAttendance } from '../services/bulkForce';
+import { getMonthLock, listMonthLocks, lockMonth, unlockMonth } from '../services/monthLock';
 import { addDays, isDateString, todayNepalISO } from '../lib/dates';
 import { lastBackup } from '../services/backup';
-import { realtimeStatus } from '../realtime';
+import { broadcast, realtimeStatus } from '../realtime';
 
 const router = Router();
 
@@ -44,7 +47,20 @@ router.get('/attendance/calendar', requirePermission('muster', 'view'), ah((req,
 
 // ------------------------------------------------------------------ dashboard
 router.get('/dashboard', requirePermission('dashboard', 'view'), ah((req, res) => {
-  const date = isDateString(req.query.date) ? String(req.query.date) : todayNepalISO();
+  let date = isDateString(req.query.date) ? String(req.query.date) : todayNepalISO();
+  // Early in the Nepal day nothing is marked yet. Show the latest marked day
+  // instead of a wall of zeros, and say so on the page.
+  let dateFallback = false;
+  if (!req.query.date) {
+    const marked = get<{ c: number }>('SELECT COUNT(*) AS c FROM attendance_daily WHERE work_date = ?', date)?.c ?? 0;
+    if (!marked) {
+      const latest = get<{ m: string | null }>('SELECT MAX(work_date) AS m FROM attendance_daily')?.m;
+      if (latest && latest !== date) {
+        date = latest;
+        dateFallback = true;
+      }
+    }
+  }
   const scope = employeeScope(req.user, 'e');
   const scopeSql = scope.sql;
   const scopeParams = scope.params;
@@ -111,8 +127,52 @@ router.get('/dashboard', requirePermission('dashboard', 'view'), ah((req, res) =
     hod: get<{ v: string }>(`SELECT value AS v FROM settings WHERE key='workflow_hod'`)?.v === '1',
     hr: get<{ v: string }>(`SELECT value AS v FROM settings WHERE key='workflow_hr'`)?.v === '1',
   };
+
+  // Month figures for the "This month" cards. The month follows the shown date.
+  const monthStart = `${date.slice(0, 7)}-01`;
+  const monthRow = get<any>(
+    `SELECT SUM(CASE WHEN c.is_present = 1 THEN 1 ELSE 0 END) AS days_worked,
+            COALESCE(SUM(a.ot_minutes),0) AS ot_minutes
+       FROM attendance_daily a
+       JOIN employees e ON e.id = a.employee_id
+       JOIN attendance_codes c ON c.code = a.status_code
+      WHERE a.work_date >= ? AND a.work_date <= ? ${scopeSql}`,
+    monthStart, date, ...scopeParams,
+  );
+  const contractors = get<{ c: number }>('SELECT COUNT(*) AS c FROM contractors WHERE is_active = 1')?.c ?? 0;
+  const openMonths = get<{ c: number }>(`SELECT COUNT(*) AS c FROM attendance_month_locks WHERE status = 'unlocked'`)?.c ?? 0;
+  const billsByStatus = all<any>('SELECT status, COUNT(*) AS c FROM contractor_bills GROUP BY status ORDER BY status');
+  const billsTotal = billsByStatus.reduce((sum, b) => sum + Number(b.c), 0);
+  const billsPending = billsByStatus
+    .filter((b) => ['Draft', 'Under Verification'].includes(String(b.status)))
+    .reduce((sum, b) => sum + Number(b.c), 0);
+  const attention = {
+    pendingSupervisor: get<{ c: number }>(`SELECT COUNT(*) AS c FROM recon_daily WHERE stage = 'draft'`)?.c ?? 0,
+    pendingHod: get<{ c: number }>(`SELECT COUNT(*) AS c FROM recon_daily WHERE stage = 'supervisor'`)?.c ?? 0,
+    pendingHr: get<{ c: number }>(`SELECT COUNT(*) AS c FROM recon_daily WHERE stage = 'hod'`)?.c ?? 0,
+    finalized: get<{ c: number }>(`SELECT COUNT(*) AS c FROM recon_daily WHERE stage = 'finalized'`)?.c ?? 0,
+    pendingChanges: get<{ c: number }>(`SELECT COUNT(*) AS c FROM employee_change_requests WHERE status = 'pending'`)?.c ?? 0,
+    pendingOt: get<{ c: number }>(`SELECT COUNT(*) AS c FROM overtime_recon WHERE status = 'pending'`)?.c ?? 0,
+    lockedAccounts: get<{ c: number }>(`SELECT COUNT(*) AS c FROM users WHERE locked_until IS NOT NULL`)?.c ?? 0,
+    failedPunches: get<{ c: number }>(`SELECT COUNT(*) AS c FROM raw_punches WHERE employee_id IS NULL`)?.c ?? 0,
+  };
+
   res.json({
     date,
+    dateFallback,
+    month: {
+      activeWorkers: active,
+      contractors,
+      daysWorked: monthRow?.days_worked ?? 0,
+      otHours: Math.round(((monthRow?.ot_minutes ?? 0) / 60) * 100) / 100,
+      openMonths,
+    },
+    bills: {
+      byStatus: billsByStatus.map((b) => ({ status: String(b.status), count: Number(b.c) })),
+      total: billsTotal,
+      pending: billsPending,
+    },
+    attention,
     cards: {
       activeEmployees: active,
       present: today?.present ?? 0,
@@ -162,6 +222,19 @@ router.get('/biometric', requirePermission('biometric', 'view'), ah((req, res) =
   if (req.query.source) { where.push('r.source = ?'); params.push(str(req.query.source, 20)); }
   if (req.query.matched === 'no') where.push('r.employee_id IS NULL');
   if (req.query.matched === 'yes') where.push('r.employee_id IS NOT NULL');
+  const sc = req.user?.scopeContractors ?? [];
+  const sl = req.user?.scopeLocations ?? [];
+  const sd = req.user?.scopeDepartments ?? [];
+  if (sc.length || sl.length || sd.length) {
+    where.push('r.employee_id IN (SELECT id FROM employees WHERE 1=1' +
+      (sc.length ? ' AND contractor_id IN (' + sc.map(() => '?').join(',') + ')' : '') +
+      (sl.length && !sl.includes('All') ? ' AND work_location IN (' + sl.map(() => '?').join(',') + ')' : '') +
+      (sd.length ? ' AND department_id IN (' + sd.map(() => '?').join(',') + ')' : '') +
+      ')');
+    if (sc.length) params.push(...sc);
+    if (sl.length && !sl.includes('All')) params.push(...sl);
+    if (sd.length) params.push(...sd);
+  }
   const search = str(req.query.search, 100);
   if (search) {
     where.push('(e.emp_code LIKE ? OR e.name LIKE ? OR r.device_user_id LIKE ?)');
@@ -207,6 +280,196 @@ router.post('/processing/run', requirePermission('processing', 'edit'), ah((req,
   const summary = processAttendance({ from, to, employeeIds, includeManual: !!req.body?.includeManual });
   audit(req, { module: 'processing', action: 'run', after: summary, remarks: `Processed ${from} to ${to}` });
   res.json(summary);
+}));
+
+// ------------------------------------------------------------------ monthly grid & month lock
+router.get('/attendance/month-grid', requirePermission('reconciliation', 'view'), ah((req, res) => {
+  const calendar = req.query.calendar === 'bs' ? 'bs' : 'ad';
+  let year = Number(req.query.year) || new Date().getFullYear();
+  let month = Number(req.query.month) || new Date().getMonth() + 1;
+  let bsYear: number | undefined;
+  let bsMonth: number | undefined;
+  const bsFrom = req.query.bsFrom ? str(req.query.bsFrom, 10) : undefined;
+  const bsTo = req.query.bsTo ? str(req.query.bsTo, 10) : undefined;
+  if (calendar === 'bs' && !bsFrom && !bsTo) {
+    bsYear = Number(req.query.bsYear);
+    bsMonth = Number(req.query.bsMonth);
+    if (!bsYear || !bsMonth) throw badRequest('Choose a BS year and month');
+  } else {
+    if (month < 1 || month > 12) throw badRequest('Invalid month');
+  }
+  res.json(
+    monthGrid(
+      {
+        year,
+        month,
+        calendar,
+        bsYear,
+        bsMonth,
+        bsFrom,
+        bsTo,
+        contractorId: req.query.contractorId ? Number(req.query.contractorId) : undefined,
+        workLocation: req.query.workLocation ? str(req.query.workLocation, 20) : undefined,
+        departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
+        search: req.query.search ? str(req.query.search, 100) : undefined,
+      },
+      req.user,
+    ),
+  );
+}));
+
+router.get('/attendance/monthly-strip', requirePermission('reconciliation', 'view'), ah((req, res) => {
+  const calendar = req.query.calendar === 'bs' ? 'bs' : 'ad';
+  let year = Number(req.query.year) || new Date().getFullYear();
+  let month = Number(req.query.month) || new Date().getMonth() + 1;
+  let bsYear: number | undefined;
+  let bsMonth: number | undefined;
+  let from: string;
+  let to: string;
+  if (calendar === 'bs') {
+    bsYear = Number(req.query.bsYear);
+    bsMonth = Number(req.query.bsMonth);
+    const r = (require('../lib/dates') as any).bsMonthRange(bsYear, bsMonth);
+    year = 0; month = 0;
+    from = r.from; to = r.to;
+  } else {
+    const fromD = `${year}-${String(month).padStart(2, '0')}-01`;
+    const last = new Date(year, month, 0).getDate();
+    const toD = `${year}-${String(month).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+    from = fromD; to = toD;
+  }
+  // corrections count
+  const sc = req.user?.scopeContractors ?? [];
+  const sl = req.user?.scopeLocations ?? [];
+  const sd = req.user?.scopeDepartments ?? [];
+  const empFilter = 'e.id IN (SELECT id FROM employees WHERE 1=1' +
+    (sc.length ? ' AND contractor_id IN (' + sc.join(',') + ')' : '') +
+    (sl.length && !sl.includes('All') ? ' AND work_location IN (' + sl.map((x: string) => `'${x}'`).join(',') + ')' : '') +
+    (sd.length ? ' AND department_id IN (' + sd.join(',') + ')' : '') + ')';
+  // ensure from/to defined
+  const corrections = get<{ c: number }>(`SELECT COUNT(*) AS c FROM attendance_adjustments a JOIN employees e ON e.id=a.employee_id WHERE a.work_date >= ? AND a.work_date <= ? AND ${empFilter}`, from, to)?.c ?? 0;
+  const noPunch = get<{ c: number }>(`SELECT COUNT(*) AS c FROM attendance_daily a JOIN employees e ON e.id=a.employee_id WHERE a.work_date >= ? AND a.work_date <= ? AND a.first_in IS NULL AND ${empFilter.replace('e.id', 'a.employee_id')}`, from, to)?.c ?? 0;
+  const y = Number(from.slice(0, 4));
+  const m = Number(from.slice(5, 7));
+  const lock = get<any>('SELECT status, locked_at FROM attendance_month_locks WHERE year = ? AND month = ?', y, m);
+  res.json({ corrections, noPunch, lockState: lock ? (lock.status === 'locked' ? 'Locked ' + (lock.locked_at ?? '') : 'Open') : 'Open' });
+}));
+
+router.get('/reconciliation/strip', requirePermission('reconciliation', 'view'), ah((req, res) => {
+  const date = String(req.query.date || new Date().toISOString().slice(0,10));
+  const sc = req.user?.scopeContractors ?? [];
+  const sl = req.user?.scopeLocations ?? [];
+  const sd = req.user?.scopeDepartments ?? [];
+  const empFilter = 'e.id IN (SELECT id FROM employees WHERE 1=1' +
+    (sc.length ? ' AND contractor_id IN (' + sc.join(',') + ')' : '') +
+    (sl.length && !sl.includes('All') ? ' AND work_location IN (' + sl.map((x: string) => `'${x}'`).join(',') + ')' : '') +
+    (sd.length ? ' AND department_id IN (' + sd.join(',') + ')' : '') + ')';
+  const pending = get<{ c: number }>(`SELECT COUNT(*) AS c FROM recon_daily r JOIN employees e ON e.id=r.employee_id WHERE r.work_date=? AND r.stage='draft' AND ${empFilter.replace('e.id','r.employee_id')}`, date)?.c ?? 0;
+  const corrected = get<{ c: number }>(`SELECT COUNT(*) AS c FROM recon_daily r JOIN employees e ON e.id=r.employee_id WHERE r.work_date=? AND r.stage IN ('supervisor','hod','hr') AND ${empFilter.replace('e.id','r.employee_id')}`, date)?.c ?? 0;
+  const approved = get<{ c: number }>(`SELECT COUNT(*) AS c FROM recon_daily r JOIN employees e ON e.id=r.employee_id WHERE r.work_date=? AND r.stage='finalized' AND ${empFilter.replace('e.id','r.employee_id')}`, date)?.c ?? 0;
+  res.json({ pending, corrected, approved });
+}));
+
+router.get('/late-early/strip', requirePermission('late_early', 'view'), ah((req, res) => {
+  const from = String(req.query.from || new Date().toISOString().slice(0,10));
+  const to = String(req.query.to || from);
+  const sc = req.user?.scopeContractors ?? [];
+  const sl = req.user?.scopeLocations ?? [];
+  const sd = req.user?.scopeDepartments ?? [];
+  const empFilter = 'e.id IN (SELECT id FROM employees WHERE 1=1' +
+    (sc.length ? ' AND contractor_id IN (' + sc.join(',') + ')' : '') +
+    (sl.length && !sl.includes('All') ? ' AND work_location IN (' + sl.map((x: string) => `'${x}'`).join(',') + ')' : '') +
+    (sd.length ? ' AND department_id IN (' + sd.join(',') + ')' : '') + ')';
+  const late = get<{ c: number }>(`SELECT COUNT(*) AS c FROM attendance_daily a JOIN employees e ON e.id=a.employee_id WHERE a.work_date >= ? AND a.work_date <= ? AND a.late_minutes > 0 AND ${empFilter.replace('e.id','a.employee_id')}`, from, to)?.c ?? 0;
+  const early = get<{ c: number }>(`SELECT COUNT(*) AS c FROM attendance_daily a JOIN employees e ON e.id=a.employee_id WHERE a.work_date >= ? AND a.work_date <= ? AND a.early_minutes > 0 AND ${empFilter.replace('e.id','a.employee_id')}`, from, to)?.c ?? 0;
+  const both = get<{ c: number }>(`SELECT COUNT(*) AS c FROM attendance_daily a JOIN employees e ON e.id=a.employee_id WHERE a.work_date >= ? AND a.work_date <= ? AND a.late_minutes > 0 AND a.early_minutes > 0 AND ${empFilter.replace('e.id','a.employee_id')}`, from, to)?.c ?? 0;
+  res.json({ late, early, both });
+}));
+
+router.get('/force-attendance/strip', requirePermission('force_attendance', 'view'), ah((req, res) => {
+  const from = String(req.query.from || new Date().toISOString().slice(0,10));
+  const to = String(req.query.to || from);
+  const forcedDays = get<{ c: number }>(`SELECT COUNT(*) AS c FROM force_attendance WHERE work_date >= ? AND work_date <= ?`, from, to)?.c ?? 0;
+  const workers = get<{ c: number }>(`SELECT COUNT(DISTINCT employee_id) AS c FROM force_attendance WHERE work_date >= ? AND work_date <= ?`, from, to)?.c ?? 0;
+  const last = get<{ t: string }>(`SELECT MAX(requested_at) AS t FROM force_attendance WHERE work_date >= ? AND work_date <= ?`, from, to)?.t ?? null;
+  res.json({ forcedDays, workers, last });
+}));
+
+router.get('/biometric/strip', requirePermission('biometric', 'view'), ah((req, res) => {
+  const today = new Date().toISOString().slice(0,10);
+  const punchesToday = get<{ c: number }>(`SELECT COUNT(*) AS c FROM raw_punches WHERE date(punch_time) = ?`, today)?.c ?? 0;
+  const noPunch = get<{ c: number }>(`SELECT COUNT(*) AS c FROM employees e WHERE e.status='active' AND NOT EXISTS (SELECT 1 FROM raw_punches r WHERE r.employee_id=e.id AND date(r.punch_time)=?)`, today)?.c ?? 0;
+  res.json({ punchesToday, noPunch });
+}));
+
+router.get('/attendance/day-punches/:employeeId/:workDate', requirePermission('reconciliation', 'view'), ah((req, res) => {
+  const employeeId = Number(req.params.employeeId);
+  const workDate = str(req.params.workDate, 10);
+  if (!employeeId || !isDateString(workDate)) throw badRequest('Employee and date are required');
+  res.json({
+    punches: all(
+      `SELECT punch_time, punch_type, verify_type, source FROM raw_punches
+        WHERE employee_id = ? AND punch_date BETWEEN ? AND ? ORDER BY punch_time`,
+      employeeId,
+      addDays(workDate, -1),
+      addDays(workDate, 1),
+    ),
+    adjustments: adjustmentsFor(employeeId, workDate),
+  });
+}));
+
+router.post('/attendance/bulk-force', requirePermission('reconciliation', 'edit'), ah((req, res) => {
+  const result = bulkForceAttendance(
+    {
+      employeeIds: Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.map(Number).filter(Boolean) : [],
+      from: isDateString(req.body?.from) ? String(req.body.from) : '',
+      to: isDateString(req.body?.to) ? String(req.body.to) : '',
+      statusCode: str(req.body?.statusCode, 4),
+      firstIn: req.body?.firstIn ? str(req.body.firstIn, 5) : null,
+      lastOut: req.body?.lastOut ? str(req.body.lastOut, 5) : null,
+      reason: str(req.body?.reason, 500),
+    },
+    req.user!,
+    req.ip,
+  );
+  res.json(result);
+}));
+
+router.get('/attendance/month-locks', requirePermission('reconciliation', 'view'), ah((req, res) => {
+  const year = Number(req.query.year) || new Date().getFullYear();
+  res.json({ rows: listMonthLocks(year) });
+}));
+
+router.post('/attendance/month-lock', requirePermission('reconciliation', 'edit'), requireMonthControl, ah((req, res) => {
+  const year = Number(req.body?.year);
+  const month = Number(req.body?.month);
+  if (!year || !month || month < 1 || month > 12) throw badRequest('A valid year and month are required');
+  const before = getMonthLock(year, month);
+  const lock = lockMonth(year, month, req.user!.id);
+  audit(req, { module: 'reconciliation', action: 'month_lock', recordType: 'attendance_month_locks', recordId: `${year}-${month}`, before, after: lock });
+  broadcast('attendance.processed', { monthLock: `${year}-${month}` });
+  res.json(lock);
+}));
+
+router.post('/attendance/month-unlock', requirePermission('reconciliation', 'edit'), requireMonthControl, ah((req, res) => {
+  const year = Number(req.body?.year);
+  const month = Number(req.body?.month);
+  const reason = str(req.body?.reason, 500);
+  if (!year || !month || month < 1 || month > 12) throw badRequest('A valid year and month are required');
+  if (!reason) throw badRequest('A reason is mandatory when unlocking a month');
+  const before = getMonthLock(year, month);
+  const lock = unlockMonth(year, month, reason, req.user!.id);
+  audit(req, {
+    module: 'reconciliation',
+    action: 'month_unlock',
+    recordType: 'attendance_month_locks',
+    recordId: `${year}-${month}`,
+    before,
+    after: lock,
+    remarks: reason,
+  });
+  broadcast('attendance.processed', { monthUnlock: `${year}-${month}` });
+  res.json(lock);
 }));
 
 // ------------------------------------------------------------------ reconciliation

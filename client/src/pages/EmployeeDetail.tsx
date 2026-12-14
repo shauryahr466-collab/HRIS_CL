@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, moneyOrDash } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Column, DataTable, Field, Modal, Notice, PageHeader, StatusBadge, Tabs, TextArea, useToast } from '../ui';
@@ -8,11 +8,6 @@ import { Button, Card, Column, DataTable, Field, Modal, Notice, PageHeader, Stat
 function value(v: any) {
   if (v === null || v === undefined || v === '') return <span className="muted">—</span>;
   return <>{v}</>;
-}
-
-function money(v: any) {
-  if (v === null || v === undefined || v === '') return <span className="muted">—</span>;
-  return <>NPR {Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>;
 }
 
 function badge(status: string | null) {
@@ -32,6 +27,9 @@ export default function EmployeeDetail() {
   const [busy, setBusy] = useState(false);
 
   const emp = data?.employee;
+  // Global Security has no basic wage, no SSF and no OT. It bills one rate per
+  // designation, so those fields are hidden instead of showing empty values.
+  const isGlobal = emp?.contractor_code === 'GSS';
 
   async function submitVerification() {
     setBusy(true);
@@ -122,7 +120,7 @@ export default function EmployeeDetail() {
         tabs={[
           { key: 'details', label: 'Details' },
           { key: 'attendance', label: 'Attendance', count: data.recentAttendance?.length ?? 0 },
-          { key: 'ot', label: 'Shifts & OT', count: data.otRows?.length ?? 0 },
+          ...(isGlobal ? [] : [{ key: 'ot', label: 'Shifts & OT', count: data.otRows?.length ?? 0 }]),
           { key: 'verification', label: 'Verification History', count: data.verifications?.length ?? 0 },
         ]}
         active={tab}
@@ -155,6 +153,7 @@ export default function EmployeeDetail() {
               <div><div className="small muted">Work location</div><div>{value(emp.work_location)}</div></div>
               <div><div className="small muted">Department</div><div>{value(emp.department)}</div></div>
               <div><div className="small muted">Designation</div><div>{value(emp.designation)}</div></div>
+              <div><div className="small muted">Designation rate</div><div>NPR {moneyOrDash(data.designationRate)}</div></div>
               <div><div className="small muted">Skill category</div><div>{value(emp.skill_category)}</div></div>
               <div><div className="small muted">Section</div><div>{value(emp.section)}</div></div>
               <div><div className="small muted">Shift</div><div>{value(emp.shift)}</div></div>
@@ -169,11 +168,14 @@ export default function EmployeeDetail() {
             <div className="form-grid" style={{ marginTop: 10 }}>
               <div><div className="small muted">Date of joining</div><div>{value(emp.doj)}</div></div>
               <div><div className="small muted">Date of leaving</div><div>{value(emp.dol)}</div></div>
-              <div><div className="small muted">Daily wage rate</div><div>{money(emp.daily_wage_rate)}</div></div>
+              {isGlobal ? null : <div><div className="small muted">Daily wage rate</div><div>NPR {moneyOrDash(emp.daily_wage_rate)}</div></div>}
+              <div><div className="small muted">Rate</div><div>NPR {moneyOrDash(data.effectiveUnitPrice)} {Number(data.effectiveUnitPrice) > 0 ? (data.unitPriceSource === 'override' ? <span className="small muted">(override)</span> : <span className="small muted">(from designation)</span>) : null}</div></div>
+              <div><div className="small muted">Unit price override</div><div>{Number(emp.unit_price) > 0 ? `NPR ${moneyOrDash(emp.unit_price)}` : <span className="muted">empty</span>}</div></div>
+              <div><div className="small muted">Rate used for the bill</div><div>NPR {moneyOrDash(data.effectiveUnitPrice)}</div></div>
               <div><div className="small muted">Bank account</div><div>{value(emp.bank_account)}</div></div>
-              <div><div className="small muted">PF number</div><div>{value(emp.pf_number)}</div></div>
-              <div><div className="small muted">ESI number</div><div>{value(emp.esi_number)}</div></div>
-              <div><div className="small muted">OT eligible</div><div>{emp.ot_eligible === 1 ? 'Yes' : emp.ot_eligible === 0 ? 'No' : '—'}</div></div>
+              {isGlobal ? null : <div><div className="small muted">PF number</div><div>{value(emp.pf_number)}</div></div>}
+              {isGlobal ? null : <div><div className="small muted">ESI number</div><div>{value(emp.esi_number)}</div></div>}
+              {isGlobal ? null : <div><div className="small muted">OT eligible</div><div>{emp.ot_eligible === 1 ? 'Yes' : emp.ot_eligible === 0 ? 'No' : '—'}</div></div>}
               <div><div className="small muted">Remarks</div><div>{value(emp.remarks)}</div></div>
             </div>
           </Card>

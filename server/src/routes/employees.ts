@@ -5,10 +5,10 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { UPLOAD_DIR } from '../config';
 import { all, get, run, tx } from '../db';
-import { requireAuth, requirePermission } from '../auth';
+import { can, requireAuth, requirePermission } from '../auth';
 import { ah, badRequest, notFound, optStr, paging, str } from '../lib/http';
 import { audit } from '../lib/audit';
-import { employeeScope } from '../lib/scope';
+import { assertEmployeeInScope, employeeScope } from '../lib/scope';
 import { isDateString } from '../lib/dates';
 import { remapPunches } from '../services/punches';
 import { resolveEmployeeRefs } from '../services/masters';
@@ -58,6 +58,37 @@ function validateEmployee(body: any, id?: number) {
 
   const dailyWageRate = Number(body?.dailyWageRate ?? 0);
   if (!Number.isFinite(dailyWageRate) || dailyWageRate < 0) throw badRequest('Daily wage rate must be zero or more');
+  const unitPrice = Number(body?.unitPrice ?? body?.unit_price ?? 0);
+  if (!Number.isFinite(unitPrice) || unitPrice < 0) throw badRequest('Unit price must be zero or more');
+
+  const monthlyGross = Number(body?.monthlyGross ?? body?.monthly_gross ?? 0);
+  if (!Number.isFinite(monthlyGross) || monthlyGross < 0) throw badRequest('Monthly gross must be zero or more');
+  const basicWage = Number(body?.basicWage ?? body?.basic_wage ?? 12170);
+  if (!Number.isFinite(basicWage) || basicWage < 0) throw badRequest('Basic wage must be zero or more');
+  const asl = Number(body?.asl ?? body?.ASL ?? 0);
+  if (!Number.isFinite(asl) || asl < 0) throw badRequest('ASL must be zero or more');
+  const daysInMonth = Number(body?.daysInMonth ?? body?.days_in_month ?? 30);
+  if (!Number.isFinite(daysInMonth) || daysInMonth <= 0) throw badRequest('Days in month must be positive');
+  const workingHours = Number(body?.workingHours ?? body?.working_hours ?? 8);
+  if (!Number.isFinite(workingHours) || workingHours <= 0) throw badRequest('Working hours must be positive');
+  const payableDays = Number(body?.payableDays ?? body?.payable_days ?? 0);
+  if (!Number.isFinite(payableDays) || payableDays < 0) throw badRequest('Payable days must be zero or more');
+  const otHours = Number(body?.otHours ?? body?.ot_hours ?? 0);
+  if (!Number.isFinite(otHours) || otHours < 0) throw badRequest('OT hours must be zero or more');
+  const adjHours = Number(body?.adjHours ?? body?.adj_hours ?? 0);
+  if (!Number.isFinite(adjHours)) throw badRequest('Adjustment hours must be a number');
+  const adjAmount = Number(body?.adjAmount ?? body?.adj_amount ?? 0);
+  if (!Number.isFinite(adjAmount)) throw badRequest('Adjustment amount must be a number');
+  const gatePassHours = Number(body?.gatePassHours ?? body?.gate_pass_hours ?? 0);
+  if (!Number.isFinite(gatePassHours) || gatePassHours < 0) throw badRequest('Gate pass hours must be zero or more');
+  const allowances = Number(body?.allowances ?? body?.Allownces ?? 0);
+  if (!Number.isFinite(allowances)) throw badRequest('Allowances must be a number');
+  const advance = Number(body?.advance ?? 0);
+  if (!Number.isFinite(advance)) throw badRequest('Advance must be a number');
+  const payBasis = str(body?.payBasis ?? body?.pay_basis ?? 'punch', 20);
+  if (payBasis && !['punch', 'fixed_monthly'].includes(payBasis)) throw badRequest('Pay basis must be punch or fixed monthly');
+  const fixedPayDays = Number(body?.fixedPayDays ?? body?.fixed_pay_days ?? 30);
+  if (!Number.isFinite(fixedPayDays) || fixedPayDays < 0) throw badRequest('Fixed pay days must be zero or more');
 
   const departmentId = body?.departmentId ? Number(body.departmentId) : null;
   if (departmentId && !get('SELECT id FROM departments WHERE id = ?', departmentId)) throw badRequest('Department not found');
@@ -108,6 +139,34 @@ function validateEmployee(body: any, id?: number) {
     pfNumber: optStr(body?.pfNumber, 40),
     esiNumber: optStr(body?.esiNumber, 40),
     dailyWageRate: Math.round(dailyWageRate * 100) / 100,
+    unitPrice: Math.round(unitPrice * 100) / 100,
+    monthlyGross: ((): number => { const f = Math.floor(monthlyGross); const frac = monthlyGross - f; if (frac < 0.5) return f; if (frac > 0.5) return f + 1; return (f % 2 === 0) ? f : f + 1; })(),
+    weeklyOffDay: optStr(body?.weeklyOffDay ?? body?.weekly_off_day ?? body?.weeklyOff ?? null, 20),
+    asl: Math.round(asl * 100) / 100,
+    daysInMonth: Math.round(daysInMonth),
+    workingHours: Math.round(workingHours * 100) / 100,
+    payableDays: Math.round(payableDays * 100) / 100,
+    otHours: Math.round(otHours * 100) / 100,
+    adjHours: Math.round(adjHours * 100) / 100,
+    adjAmount: Math.round(adjAmount * 100) / 100,
+    gatePassHours: Math.round(gatePassHours * 100) / 100,
+    allowances: Math.round(allowances * 100) / 100,
+    advance: Math.round(advance * 100) / 100,
+    bankName: optStr(body?.bankName ?? body?.bank_name ?? null, 120),
+    accountName: optStr(body?.accountName ?? body?.account_name ?? body?.acName ?? null, 120),
+    accountNumber: optStr(body?.accountNumber ?? body?.account_number ?? body?.acNo ?? null, 60),
+    panNumber: optStr(body?.panNumber ?? body?.pan_number ?? body?.panNo ?? null, 40),
+    ssfName: optStr(body?.ssfName ?? body?.ssf_name ?? null, 120),
+    ssfNumber: optStr(body?.ssfNumber ?? body?.ssf_number ?? body?.ssfNo ?? null, 60),
+    nationality: optStr(body?.nationality ?? null, 30),
+    maritalStatus: optStr(body?.maritalStatus ?? body?.marital_status ?? null, 30),
+    ssfImplemented: body?.ssfImplemented === '0' || body?.ssfImplemented === 0 || body?.ssfImplemented === false || body?.ssf_implemented === 0 ? 0 : (body?.ssfImplemented === '1' || body?.ssfImplemented === 1 || body?.ssfImplemented === true || body?.ssf_implemented === 1 ? 1 : null),
+    centreCode: optStr(body?.centreCode ?? body?.centre_code ?? body?.centerCode ?? null, 40),
+    centreName: optStr(body?.centreName ?? body?.centre_name ?? body?.centerName ?? null, 120),
+    fieldDepartment: optStr(body?.fieldDepartment ?? body?.field_department ?? null, 120),
+    payBasis: payBasis || 'punch',
+    fixedPayDays: Math.round(fixedPayDays * 100) / 100,
+    basicWage,
     departmentId,
     branchId,
     shiftId,
@@ -147,7 +206,7 @@ router.get('/employees/options', requirePermission('employees', 'view'), ah((_re
     skillCategories: SKILL_CATEGORIES,
     idDocumentTypes: ID_DOCUMENT_TYPES,
     shifts: all('SELECT id, code, name, start_time, end_time FROM shifts WHERE is_active = 1 ORDER BY name'),
-    supervisors: all(`SELECT id, emp_code, name, designation FROM employees WHERE status = 'active' ORDER BY name`),
+    supervisors: all(`SELECT id, emp_code, name, designation, weekly_off_days FROM employees WHERE status = 'active' ORDER BY name`),
     designations: all('SELECT id, code, name, is_active FROM designations ORDER BY sort_order, name COLLATE NOCASE'),
     grades: all('SELECT id, code, name, is_active FROM grades ORDER BY sort_order, name COLLATE NOCASE'),
     categories: all('SELECT id, code, name, is_active FROM employee_categories ORDER BY sort_order, name COLLATE NOCASE'),
@@ -200,14 +259,23 @@ router.get('/employees', requirePermission('employees', 'view'), ah((req, res) =
     where.push(scope.sql.replace(/^\s*AND\s*/, ''));
     params.push(...scope.params);
   }
+  const sc = req.user?.scopeContractors ?? [];
+  const sl = req.user?.scopeLocations ?? [];
+  const sd = req.user?.scopeDepartments ?? [];
+  if (sc.length) { where.push('e.contractor_id IN (' + sc.map(() => '?').join(',') + ')'); params.push(...sc); }
+  if (sl.length && !sl.includes('All')) { where.push('e.work_location IN (' + sl.map(() => '?').join(',') + ')'); params.push(...sl); }
+  if (sd.length) { where.push('e.department_id IN (' + sd.map(() => '?').join(',') + ')'); params.push(...sd); }
   const sql = where.join(' AND ');
   const rows = all(
     `SELECT e.*, d.name AS department, b.name AS branch, s.name AS shift, s.code AS shift_code,
             c.name AS contractor_name, c.code AS contractor_code,
             dev.name AS device_name, dev.serial_number AS device_serial,
             sup.name AS supervisor_name, hod.name AS hod_name,
+            cdr.rate AS designation_rate,
+            CASE WHEN e.unit_price > 0 THEN e.unit_price ELSE cdr.rate END AS effective_unit_price,
             (SELECT COUNT(*) FROM attendance_daily a WHERE a.employee_id = e.id) AS attendance_days
        FROM employees e
+       LEFT JOIN contractor_designation_rates cdr ON cdr.contractor_id = e.contractor_id AND cdr.designation = e.designation COLLATE NOCASE
        LEFT JOIN departments d ON d.id = e.department_id
        LEFT JOIN branches b ON b.id = e.branch_id
        LEFT JOIN contractors c ON c.id = e.contractor_id
@@ -250,6 +318,12 @@ router.get('/employees/:id', requirePermission('employees', 'view'), ah((req, re
     id,
   );
   if (!employee) throw notFound('Employee not found');
+  assertEmployeeInScope(req.user, employee);
+  const designationRate = employee.contractor_id && employee.designation
+    ? get<any>('SELECT rate FROM contractor_designation_rates WHERE contractor_id = ? AND designation = ? COLLATE NOCASE', employee.contractor_id, employee.designation)?.rate ?? null
+    : null;
+  const hasOverride = Number(employee.unit_price ?? 0) > 0;
+  const effectiveUnitPrice = hasOverride ? Number(employee.unit_price) : (designationRate ?? 0);
   const movements = all('SELECT m.*, d1.name AS from_department, d2.name AS to_department FROM employee_movements m LEFT JOIN departments d1 ON d1.id=m.from_department_id LEFT JOIN departments d2 ON d2.id=m.to_department_id WHERE m.employee_id = ? ORDER BY m.id DESC', id);
   const recent = all(
     `SELECT a.work_date, a.status_code, a.first_in, a.last_out, a.worked_minutes, a.ot_minutes, a.late_minutes, a.early_minutes, a.remarks
@@ -272,32 +346,67 @@ router.get('/employees/:id', requirePermission('employees', 'view'), ah((req, re
        FROM attendance_daily WHERE employee_id = ? AND ot_minutes > 0 ORDER BY work_date DESC LIMIT 30`,
     id,
   );
-  res.json({ employee, movements, recentAttendance: recent, verifications, roster, otRows });
+  res.json({
+    employee,
+    designationRate,
+    effectiveUnitPrice,
+    unitPriceSource: hasOverride ? 'override' : 'designation',
+    movements,
+    recentAttendance: recent,
+    verifications,
+    roster,
+    otRows,
+  });
 }));
 
 router.post('/employees', requirePermission('employees', 'create'), ah((req, res) => {
   const v = validateEmployee(req.body);
   const result = run(
     `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, section, designation, grade, category, status, doj, dol, supervisor_id, hod_id, shift_id, phone, email, address, remarks, ot_eligible, created_by, designation_id, grade_id, category_id, status_id,
-       contractor_id, work_location, skill_category, father_name, id_document_type, id_number, bank_account, pf_number, esi_number, daily_wage_rate, verification_status, biometric_device_id)
+       contractor_id, work_location, skill_category, father_name, id_document_type, id_number, bank_account, pf_number, esi_number, daily_wage_rate, verification_status, biometric_device_id,
+       monthly_gross, basic_wage, weekly_off_day, asl, days_in_month, working_hours, payable_days, ot_hours, adj_hours, adj_amount, gate_pass_hours, allowances, advance, bank_name, account_name, account_number, pan_number, ssf_name, ssf_number, nationality, marital_status, ssf_implemented, centre_code, centre_name, field_department, pay_basis, fixed_pay_days)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-             ?, ?, ?, ?, ?, 'pending', ?)`,
+             ?, ?, ?, ?, ?, 'pending', ?,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     v.empCode, v.biometricId, v.name, v.branchId, v.departmentId, v.section, v.designation, v.grade, v.category, v.status,
     v.doj, v.dol, v.supervisorId, v.hodId, v.shiftId, v.phone, v.email, v.address, v.remarks, v.otEligible, req.user!.id,
     v.designationId, v.gradeId, v.categoryId, v.statusId,
     v.contractorId, v.workLocation, v.skillCategory, v.fatherName, v.idDocumentType, v.idNumber, v.bankAccount, v.pfNumber, v.esiNumber, v.dailyWageRate, v.biometricDeviceId,
+    v.monthlyGross, v.basicWage, v.weeklyOffDay, v.asl, v.daysInMonth, v.workingHours, v.payableDays, v.otHours, v.adjHours, v.adjAmount, v.gatePassHours, v.allowances, v.advance, v.bankName, v.accountName, v.accountNumber, v.panNumber, v.ssfName, v.ssfNumber, v.nationality, v.maritalStatus, v.ssfImplemented, v.centreCode, v.centreName, v.fieldDepartment,
+    v.payBasis, v.fixedPayDays,
   );
+  run('UPDATE employees SET unit_price = ? WHERE id = ?', v.unitPrice, result.lastInsertRowid);
   if (v.biometricId) remapPunches(v.biometricId);
   audit(req, { module: 'employees', action: 'create', recordType: 'employee', recordId: result.lastInsertRowid, after: v });
   res.status(201).json({ id: result.lastInsertRowid });
 }));
 
-router.put('/employees/:id', requirePermission('employees', 'edit'), ah((req, res) => {
+router.put('/employees/:id', requirePermission('employees', 'view'), ah((req, res) => {
   const id = Number(req.params.id);
   const before = get<any>('SELECT * FROM employees WHERE id = ?', id);
   if (!before) throw notFound('Employee not found');
+  assertEmployeeInScope(req.user, before);
+  if (!can(req.user, 'employees', 'edit')) {
+    const reason = String(req.body?.reason ?? req.body?.remarks ?? '').trim();
+    const fields = Object.keys(req.body ?? {}).filter((k) => !['reason','remarks'].includes(k));
+    const ids: number[] = [];
+    for (const f of fields) {
+      const newVal = req.body[f];
+      const col = f.replace(/[A-Z]/g, (m) => '_' + m.toLowerCase());
+      const oldVal = before[f] !== undefined ? before[f] : before[col];
+      if (newVal === undefined || newVal === oldVal) continue;
+      const r = run(
+        `INSERT INTO employee_change_requests (employee_id, requested_by, field_name, old_value, new_value, status, remarks)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+        id, req.user!.id, f, oldVal == null ? null : String(oldVal), String(newVal), reason || null,
+      );
+      ids.push(Number(r.lastInsertRowid));
+    }
+    res.status(202).json({ pending: true, requestIds: ids });
+    return;
+  }
   const merged: any = {
     ...before,
     ...req.body,
@@ -315,6 +424,34 @@ router.put('/employees/:id', requirePermission('employees', 'edit'), ah((req, re
     pfNumber: req.body?.pfNumber ?? before.pf_number,
     esiNumber: req.body?.esiNumber ?? before.esi_number,
     dailyWageRate: req.body?.dailyWageRate ?? before.daily_wage_rate,
+    unitPrice: req.body?.unitPrice ?? req.body?.unit_price ?? before.unit_price,
+    monthlyGross: req.body?.monthlyGross ?? req.body?.monthly_gross ?? before.monthly_gross,
+    basicWage: req.body?.basicWage ?? req.body?.basic_wage ?? before.basic_wage,
+    weeklyOffDay: req.body?.weeklyOffDay ?? req.body?.weekly_off_day ?? before.weekly_off_day,
+    asl: req.body?.asl ?? before.asl,
+    daysInMonth: req.body?.daysInMonth ?? req.body?.days_in_month ?? before.days_in_month,
+    workingHours: req.body?.workingHours ?? req.body?.working_hours ?? before.working_hours,
+    payableDays: req.body?.payableDays ?? req.body?.payable_days ?? before.payable_days,
+    otHours: req.body?.otHours ?? req.body?.ot_hours ?? before.ot_hours,
+    adjHours: req.body?.adjHours ?? req.body?.adj_hours ?? before.adj_hours,
+    adjAmount: req.body?.adjAmount ?? req.body?.adj_amount ?? before.adj_amount,
+    gatePassHours: req.body?.gatePassHours ?? req.body?.gate_pass_hours ?? before.gate_pass_hours,
+    allowances: req.body?.allowances ?? before.allowances,
+    advance: req.body?.advance ?? before.advance,
+    bankName: req.body?.bankName ?? req.body?.bank_name ?? before.bank_name,
+    accountName: req.body?.accountName ?? req.body?.account_name ?? before.account_name,
+    accountNumber: req.body?.accountNumber ?? req.body?.account_number ?? before.account_number,
+    panNumber: req.body?.panNumber ?? req.body?.pan_number ?? before.pan_number,
+    ssfName: req.body?.ssfName ?? req.body?.ssf_name ?? before.ssf_name,
+    ssfNumber: req.body?.ssfNumber ?? req.body?.ssf_number ?? before.ssf_number,
+    nationality: req.body?.nationality ?? before.nationality,
+    maritalStatus: req.body?.maritalStatus ?? req.body?.marital_status ?? before.marital_status,
+    ssfImplemented: req.body?.ssfImplemented ?? req.body?.ssf_implemented ?? before.ssf_implemented,
+    centreCode: req.body?.centreCode ?? req.body?.centre_code ?? before.centre_code,
+    centreName: req.body?.centreName ?? req.body?.centre_name ?? before.centre_name,
+    fieldDepartment: req.body?.fieldDepartment ?? req.body?.field_department ?? before.field_department,
+    payBasis: req.body?.payBasis ?? req.body?.pay_basis ?? before.pay_basis,
+    fixedPayDays: req.body?.fixedPayDays ?? req.body?.fixed_pay_days ?? before.fixed_pay_days,
     departmentId: req.body?.departmentId ?? before.department_id,
     branchId: req.body?.branchId ?? before.branch_id,
     shiftId: req.body?.shiftId ?? before.shift_id,
@@ -348,14 +485,18 @@ router.put('/employees/:id', requirePermission('employees', 'edit'), ah((req, re
        category=?, status=?, doj=?, dol=?, supervisor_id=?, hod_id=?, shift_id=?, phone=?, email=?, address=?, remarks=?, ot_eligible=?,
        designation_id=?, grade_id=?, category_id=?, status_id=?, contractor_id=?, work_location=?, skill_category=?, father_name=?,
        id_document_type=?, id_number=?, bank_account=?, pf_number=?, esi_number=?, daily_wage_rate=?, biometric_device_id=?,
+       monthly_gross=?, basic_wage=?, weekly_off_day=?, asl=?, days_in_month=?, working_hours=?, payable_days=?, ot_hours=?, adj_hours=?, adj_amount=?, gate_pass_hours=?, allowances=?, advance=?, bank_name=?, account_name=?, account_number=?, pan_number=?, ssf_name=?, ssf_number=?, nationality=?, marital_status=?, ssf_implemented=?, centre_code=?, centre_name=?, field_department=?, pay_basis=?, fixed_pay_days=?,
        updated_at=datetime('now')
      WHERE id=?`,
     v.empCode, v.biometricId, v.name, v.branchId, v.departmentId, v.section, v.designation, v.grade, v.category, v.status,
     v.doj, v.dol, v.supervisorId, v.hodId, v.shiftId, v.phone, v.email, v.address, v.remarks, v.otEligible,
     v.designationId, v.gradeId, v.categoryId, v.statusId,
     v.contractorId, v.workLocation, v.skillCategory, v.fatherName, v.idDocumentType, v.idNumber, v.bankAccount, v.pfNumber, v.esiNumber, v.dailyWageRate, v.biometricDeviceId,
+    v.monthlyGross, v.basicWage, v.weeklyOffDay, v.asl, v.daysInMonth, v.workingHours, v.payableDays, v.otHours, v.adjHours, v.adjAmount, v.gatePassHours, v.allowances, v.advance, v.bankName, v.accountName, v.accountNumber, v.panNumber, v.ssfName, v.ssfNumber, v.nationality, v.maritalStatus, v.ssfImplemented, v.centreCode, v.centreName, v.fieldDepartment,
+    v.payBasis, v.fixedPayDays,
     id,
   );
+  run('UPDATE employees SET unit_price = ? WHERE id = ?', v.unitPrice, id);
   if (empMoves) {
     run(
       `INSERT INTO employee_movements (employee_id, kind, from_department_id, to_department_id, effective_date, reason, created_by)
@@ -608,6 +749,77 @@ router.put('/branches/:id', requirePermission('employees', 'edit'), ah((req, res
   run('UPDATE branches SET name = ?, location = ?, is_active = ? WHERE id = ?', str(req.body?.name, 100) || branch.name, optStr(req.body?.location, 200), req.body?.isActive === false ? 0 : 1, id);
   audit(req, { module: 'employees', action: 'edit_branch', recordType: 'branch', recordId: id, before: branch });
   res.json({ ok: true });
+}));
+
+router.post('/employees/:id/weekly-off', requirePermission('employees', 'edit'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const row = get<any>('SELECT * FROM employees WHERE id = ?', id);
+  if (!row) throw notFound('Employee not found');
+  const days = Array.isArray(req.body?.days) ? req.body.days.map(Number).filter((n: number) => n >= 0 && n <= 6) : [];
+  run('UPDATE employees SET weekly_off_days = ?, updated_at = datetime(\'now\') WHERE id = ?', JSON.stringify(days), id);
+  audit(req, { module: 'employees', action: 'weekly_off', recordType: 'employee', recordId: id, before: { weekly_off_days: row.weekly_off_days }, after: { weekly_off_days: days } });
+  res.json({ ok: true });
+}));
+
+router.post('/employees/weekly-off/bulk', requirePermission('employees', 'edit'), ah((req, res) => {
+  const departmentId = req.body?.departmentId ? Number(req.body.departmentId) : null;
+  const days = Array.isArray(req.body?.days) ? req.body.days.map(Number).filter((n: number) => n >= 0 && n <= 6) : [];
+  let rows: any[] = [];
+  if (departmentId) rows = all<any>('SELECT id FROM employees WHERE department_id = ? AND status = \'active\'', departmentId);
+  else rows = all<any>("SELECT id FROM employees WHERE status = 'active'");
+  for (const r of rows) {
+    run('UPDATE employees SET weekly_off_days = ?, updated_at = datetime(\'now\') WHERE id = ?', JSON.stringify(days), r.id);
+  }
+  audit(req, { module: 'employees', action: 'weekly_off_bulk', recordType: 'employee', recordId: 0, after: { departmentId, days, count: rows.length } });
+  res.json({ ok: true, count: rows.length });
+}));
+
+router.get('/employee-change-requests', requirePermission('employees', 'approve'), ah((_req, res) => {
+  const rows = all<any>(`SELECT r.*, u.full_name AS requester_name, e.emp_code, e.name AS employee_name
+     FROM employee_change_requests r
+     LEFT JOIN users u ON u.id = r.requested_by
+     LEFT JOIN employees e ON e.id = r.employee_id
+    WHERE r.status = 'pending' ORDER BY r.id DESC`);
+  res.json(rows);
+}));
+
+router.post('/employee-change-requests/:id/approve', requirePermission('employees', 'approve'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const r = get<any>('SELECT * FROM employee_change_requests WHERE id = ?', id);
+  if (!r) throw notFound('Request not found');
+  if (r.status !== 'pending') throw badRequest('Request already reviewed');
+  const emp = get<any>('SELECT * FROM employees WHERE id = ?', r.employee_id);
+  if (!emp) throw notFound('Employee not found');
+  const col = r.field_name.replace(/[A-Z]/g, (m: string) => '_' + m.toLowerCase());
+  const dbCol = col in emp ? col : r.field_name;
+  run(`UPDATE employees SET ${dbCol} = ? WHERE id = ?`, r.new_value, r.employee_id);
+  run(`UPDATE employee_change_requests SET status='approved', reviewed_by=?, reviewed_at=datetime('now'), remarks=? WHERE id=?`, req.user!.id, req.body?.remarks ?? null, id);
+  audit(req, { module: 'employees', action: 'change_approved', recordType: 'employee', recordId: r.employee_id, before: { [dbCol]: r.old_value }, after: { [dbCol]: r.new_value } });
+  res.json({ ok: true });
+}));
+
+router.post('/employee-change-requests/:id/reject', requirePermission('employees', 'approve'), ah((req, res) => {
+  const id = Number(req.params.id);
+  const r = get<any>('SELECT * FROM employee_change_requests WHERE id = ?', id);
+  if (!r) throw notFound('Request not found');
+  if (r.status !== 'pending') throw badRequest('Request already reviewed');
+  run(`UPDATE employee_change_requests SET status='rejected', reviewed_by=?, reviewed_at=datetime('now'), remarks=? WHERE id=?`, req.user!.id, req.body?.remarks ?? null, id);
+  res.json({ ok: true });
+}));
+
+router.get('/employees-strip', requirePermission('employees', 'view'), ah((req, res) => {
+  const sc = req.user?.scopeContractors ?? [];
+  const sl = req.user?.scopeLocations ?? [];
+  const sd = req.user?.scopeDepartments ?? [];
+  const parts: string[] = [];
+  if (sc.length) { parts.push('contractor_id IN (' + sc.join(',') + ')'); }
+  if (sl.length && !sl.includes('All')) { parts.push('work_location IN (' + sl.map((x: string) => `'${x}'`).join(',') + ')'); }
+  if (sd.length) { parts.push('department_id IN (' + sd.join(',') + ')'); }
+  const scopeSql = parts.length ? parts.join(' AND ') : '1=1';
+  const active = get<{ c: number }>(`SELECT COUNT(*) AS c FROM employees WHERE status='active' AND ${scopeSql}`)?.c ?? 0;
+  const inactive = get<{ c: number }>(`SELECT COUNT(*) AS c FROM employees WHERE status<>'active' AND ${scopeSql}`)?.c ?? 0;
+  const noVerify = get<{ c: number }>(`SELECT COUNT(*) AS c FROM employees e WHERE (${scopeSql.replace(/contractor_id/g,'e.contractor_id').replace(/work_location/g,'e.work_location').replace(/department_id/g,'e.department_id')}) AND NOT EXISTS (SELECT 1 FROM employee_verifications v WHERE v.employee_id = e.id)`)?.c ?? 0;
+  res.json({ active, inactive, noVerify });
 }));
 
 export default router;

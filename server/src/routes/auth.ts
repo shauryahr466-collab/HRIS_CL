@@ -74,12 +74,26 @@ router.post('/login', ah((req, res) => {
   const ip = req.ip ?? '';
   checkLoginRate(ip, username);
   const user = get<any>('SELECT * FROM users WHERE username = ? COLLATE NOCASE', username);
+  if (user?.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
+    run('INSERT INTO login_log (username, user_id, ip, result) VALUES (?, ?, ?, ?)', username, user?.id ?? null, ip, 'locked');
+    throw new HttpError(423, 'Account is locked. Contact your administrator.');
+  }
   if (!user || !verifyPassword(password, user.password_hash)) {
     recordLoginFailure(ip, username);
+    if (user) {
+      const n = (user.failed_login_count ?? 0) + 1;
+      const locked = n >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
+      run('UPDATE users SET failed_login_count = ?, locked_until = ? WHERE id = ?', n, locked, user.id);
+      run('INSERT INTO login_log (username, user_id, ip, result) VALUES (?, ?, ?, ?)', username, user.id, ip, 'failed');
+    } else {
+      run('INSERT INTO login_log (username, user_id, ip, result) VALUES (?, ?, ?, ?)', username, null, ip, 'failed');
+    }
     throw new HttpError(401, 'Invalid username or password');
   }
   if (!user.is_active) throw new HttpError(403, 'This account has been deactivated. Contact your administrator.');
   clearLoginFailures(ip, username);
+  run('UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = ?', user.id);
+  run('INSERT INTO login_log (username, user_id, ip, result) VALUES (?, ?, ?, ?)', username, user.id, ip, 'success');
   const session = createSession(user.id, ip, req.headers['user-agent']);
   res.cookie('sid', session.token, {
     httpOnly: true,

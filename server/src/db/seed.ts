@@ -140,6 +140,24 @@ export function seedBase(log: (msg: string) => void = () => {}) {
       );
     }
 
+    // Global Security pays each employee at the rate of his designation. The
+    // three rows are editable on the Contractor Rules screen.
+    const gss = get<{ id: number }>("SELECT id FROM contractors WHERE code = 'GSS'");
+    if (gss) {
+      for (const [designation, rate] of [
+        ['Commander', 41753.23],
+        ['Shift Commander', 39653.23],
+        ['Guard', 39653.23],
+      ] as Array<[string, number]>) {
+        run(
+          'INSERT OR IGNORE INTO contractor_designation_rates (contractor_id, designation, rate) VALUES (?, ?, ?)',
+          gss.id,
+          designation,
+          rate,
+        );
+      }
+    }
+
     if (!get('SELECT id FROM branches LIMIT 1')) {
       run("INSERT INTO branches (code, name, location) VALUES ('HQ', 'Head Office', 'Corporate Office')");
       run("INSERT INTO branches (code, name, location) VALUES ('FAC', 'Factory', 'Plant Site')");
@@ -162,7 +180,7 @@ export function seedBase(log: (msg: string) => void = () => {}) {
         run('INSERT INTO departments (code, name, branch_id) VALUES (?, ?, ?)', code, name, branchId);
       }
     }
-    if (!get('SELECT id FROM shifts LIMIT 1')) {
+    if (!get("SELECT id FROM shifts WHERE code = 'DAY'")) {
       // Shift master matching the plant's existing shift sheet, including in/out punch buffers.
       const shifts: Array<[string, string, string, string, number, number, number, number, number, number, string, number, number]> = [
         // 12-hour shifts: 8 duty hours + overtime after 8 h, so a late arrival does not
@@ -183,6 +201,28 @@ export function seedBase(log: (msg: string) => void = () => {}) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ...s,
         );
+      }
+    }
+
+    if (!get('SELECT id FROM designations LIMIT 1')) {
+      for (const d of ['Operator', 'Technician', 'Supervisor', 'Engineer', 'Helper']) {
+        run('INSERT INTO designations (code, name) VALUES (?, ?)', d.toUpperCase().slice(0, 4), d);
+      }
+    }
+    if (!get('SELECT id FROM grades LIMIT 1')) {
+      for (const g of ['A', 'B', 'C', 'D']) {
+        run('INSERT INTO grades (code, name) VALUES (?, ?)', g, g);
+      }
+    }
+    if (!get('SELECT id FROM holidays LIMIT 1')) {
+      const holidays = [
+        ['2026-10-20', 'Dashain', 'Dashain (Vijaya Dashami)'],
+        ['2026-11-08', 'Tihar', 'Tihar (Deepawali)'],
+        ['2027-03-02', 'Holi', 'Holi (Fagu Purnima)'],
+        ['2027-04-14', 'Nepali New Year', 'Nepali New Year (Baisakh 1)'],
+      ];
+      for (const [date, name, nameEn] of holidays) {
+        run("INSERT OR IGNORE INTO holidays (date, name, name_en, name_np, type, is_paid, locations) VALUES (?, ?, ?, ?, 'public', 1, 'All')", date, name, nameEn, name);
       }
     }
 

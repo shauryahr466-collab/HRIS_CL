@@ -1,9 +1,12 @@
 import { useMemo, useState } from 'react';
-import { download, hours, qs, today } from '../api';
+import { Link } from 'react-router-dom';
+import { api, download, hours, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
-import { Button, Card, Field, Input, Notice, PageHeader, Select, Spinner, StatCard } from '../ui';
+import { useToast } from '../ui';
+import { Button, Card, Field, Input, Modal, Notice, PageHeader, Select, Spinner, StatCard } from '../ui';
 import { BS_MONTHS, bsMonthLabel, bsMonthName, currentBsYearMonth } from '../bs';
+import DashboardStrip from '../components/DashboardStrip';
 
 const TOTALS: Array<[string, string]> = [
   ['P', 'P'],
@@ -17,6 +20,7 @@ const TOTALS: Array<[string, string]> = [
 
 export default function Muster() {
   const { has } = useAuth();
+  const toast = useToast();
   const initialDate = today();
   const [calendar, setCalendar] = useState<'ad' | 'bs'>('ad');
   const [year, setYear] = useState(Number(initialDate.slice(0, 4)));
@@ -24,7 +28,15 @@ export default function Muster() {
   const [bsPeriod, setBsPeriod] = useState(() => currentBsYearMonth());
   const [departmentId, setDepartmentId] = useState('');
   const [branchId, setBranchId] = useState('');
+  const [contractorId, setContractorId] = useState('');
   const [employeeId, setEmployeeId] = useState('');
+  const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [cellPopup, setCellPopup] = useState<any>(null);
+  const [cellCode, setCellCode] = useState('');
+  const [cellReason, setCellReason] = useState('');
+  const [cellBusy, setCellBusy] = useState(false);
   const meta = useFetch<any>('/employees/options');
   const path = useMemo(
     () =>
@@ -36,6 +48,7 @@ export default function Muster() {
         bsMonth: calendar === 'bs' ? bsPeriod.month : '',
         departmentId,
         branchId,
+        contractorId,
         employeeId,
       })}`,
     [calendar, year, month, bsPeriod, departmentId, branchId, employeeId],
@@ -50,14 +63,91 @@ export default function Muster() {
       : `${monthName}${data?.from ? ` · ${bsMonthLabel(data.from)} (Bikram Sambat)` : ''}`;
   const codes = new Map<string, any>((data?.codes ?? []).map((c: any) => [c.code, c]));
 
+  const rows = useMemo(() => {
+    const list = (data?.rows ?? []).filter((r: any) => {
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+      return String(r.name ?? '').toLowerCase().includes(q) || String(r.empCode ?? '').toLowerCase().includes(q);
+    });
+    list.sort((a: any, b: any) => {
+      let va: any = a[sortKey];
+      let vb: any = b[sortKey];
+      if (sortKey === 'paidDays') { va = a.totals?.paidDays; vb = b.totals?.paidDays; }
+      if (sortKey === 'present') { va = a.totals?.present; vb = b.totals?.present; }
+      if (va == null) va = '';
+      if (vb == null) vb = '';
+      if (typeof va === 'number' && typeof vb === 'number') return sortDir === 'asc' ? va - vb : vb - va;
+      return sortDir === 'asc' ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
+    });
+    return list;
+  }, [data, search, sortKey, sortDir]);
+
+  const dayCounts = useMemo(() => {
+    const t = { present: 0, half: 0, absent: 0, weeklyOff: 0, holiday: 0, corrected: 0, paidDays: data?.totals?.paidDays ?? 0 };
+    for (const r of rows) {
+      t.present += r.totals?.present ?? 0;
+      t.half += r.totals?.halfDay ?? 0;
+      t.absent += r.totals?.absent ?? 0;
+      t.weeklyOff += r.totals?.weeklyOff ?? 0;
+      t.holiday += r.totals?.holiday ?? 0;
+      t.corrected += r.totals?.corrected ?? 0;
+    }
+    return t;
+  }, [rows, data]);
+
   const totals = useMemo(() => {
     const t: Record<string, number> = {};
     for (const r of data?.rows ?? []) for (const [k, v] of Object.entries(r.totals.counts ?? {})) t[k] = (t[k] ?? 0) + Number(v);
     return t;
   }, [data]);
 
+  async function saveCell() {
+    if (!cellPopup) return;
+    setCellBusy(true);
+    try {
+      await api.post('/attendance/recon/correct', {
+        employeeId: cellPopup.row.employeeId,
+        workDate: cellPopup.date,
+        statusCode: cellCode,
+        reason: cellReason || 'Muster cell correction',
+      });
+      toast.success('Day corrected');
+      setCellPopup(null);
+      // reload page data by triggering fetch again is not available; reload whole page
+      window.location.reload();
+    } catch (err: any) {
+      toast.error(err?.message ?? 'Could not correct day');
+    } finally {
+      setCellBusy(false);
+    }
+  }
+
+  function exportCsv() {
+    if (!data) return;
+    const header = ['Emp ID', 'Name', 'Department', 'Shift', ...Array.from({ length: days }, (_, i) => String(i + 1)), 'Paid Days'];
+    const lines = [header.join(',')];
+    for (const r of rows) {
+      const vals = [r.empCode, `"${r.name}"`, `"${r.department}"`, r.shift];
+      for (let i = 1; i <= days; i++) {
+        const date = `${data.from.slice(0, 8)}${String(i).padStart(2, '0')}`;
+        const cell = r.days[date];
+        vals.push(cell ? cell.code : '');
+      }
+      vals.push(r.totals.paidDays);
+      lines.push(vals.join(','));
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'muster.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="stack">
+      <DashboardStrip items={[{ label: 'Present', value: '-', to: '/muster' }, { label: 'Absent', value: '-', to: '/muster' }, { label: 'Half day', value: '-', to: '/muster' }, { label: 'No punch', value: '-', to: '/muster' }]} />
       <PageHeader
         title="Monthly Muster Roll"
         subtitle={`${periodLabel} · generated from processed daily attendance`}
@@ -65,7 +155,8 @@ export default function Muster() {
           <>
             {has('muster', 'export') ? (
               <>
-                <Button onClick={() => download(`/muster/export${qs({ calendar, year: calendar === 'ad' ? year : '', month: calendar === 'ad' ? month : '', bsYear: calendar === 'bs' ? bsPeriod.year : '', bsMonth: calendar === 'bs' ? bsPeriod.month : '', departmentId, branchId, employeeId, format: 'xlsx' })}`, 'muster.xlsx')}>Export Excel</Button>
+                <Button onClick={() => download(`/muster/export${qs({ calendar, year: calendar === 'ad' ? year : '', month: calendar === 'ad' ? month : '', bsYear: calendar === 'bs' ? bsPeriod.year : '', bsMonth: calendar === 'bs' ? bsPeriod.month : '', departmentId, branchId, contractorId, employeeId, format: 'xlsx' })}`, 'muster.xlsx')}>Export Excel</Button>
+                <Button onClick={exportCsv}>Export CSV</Button>
                 <Button onClick={() => download(`/muster/export${qs({ calendar, year: calendar === 'ad' ? year : '', month: calendar === 'ad' ? month : '', bsYear: calendar === 'bs' ? bsPeriod.year : '', bsMonth: calendar === 'bs' ? bsPeriod.month : '', departmentId, branchId, employeeId, format: 'pdf' })}`, 'muster.pdf')}>Export PDF</Button>
               </>
             ) : null}
@@ -114,11 +205,20 @@ export default function Muster() {
             {(meta.data?.departments ?? []).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </Select>
         </label>
+        <label className="field"><span className="field-label">Contractor</span>
+          <Select value={contractorId} onChange={(e) => setContractorId(e.target.value)}>
+            <option value="">All contractors</option>
+            {(meta.data?.contractors ?? []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        </label>
         <label className="field"><span className="field-label">Branch</span>
           <Select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
             <option value="">All branches</option>
             {(meta.data?.branches ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </Select>
+        </label>
+        <label className="field grow"><span className="field-label">Search</span>
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name or code" />
         </label>
         <label className="field grow"><span className="field-label">Employee</span>
           <Select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
@@ -133,15 +233,14 @@ export default function Muster() {
       {data ? (
         <>
           <div className="grid grid-stats">
-            <StatCard label="Employees" value={data.rows.length} tone="blue" />
-            <StatCard label="Present (P)" value={totals.P ?? 0} tone="green" />
-            <StatCard label="Half Day (H)" value={totals.H ?? 0} tone="amber" />
-            <StatCard label="Absent (A)" value={totals.A ?? 0} tone="red" />
-            <StatCard label="Weekly Off (WO)" value={totals.WO ?? 0} tone="slate" />
-            <StatCard label="Leave (L)" value={totals.L ?? 0} tone="blue" />
-            <StatCard label="Force Present (FP)" value={totals.FP ?? 0} tone="orange" />
-            <StatCard label="Total OT" value={hours(data.totals.otMinutes)} tone="teal" />
-            <StatCard label="Paid Days" value={data.totals.paidDays} tone="green" />
+            <StatCard label="Employees" value={rows.length} tone="blue" />
+            <StatCard label="Present" value={dayCounts.present} tone="green" />
+            <StatCard label="Half Day" value={dayCounts.half} tone="amber" />
+            <StatCard label="Absent" value={dayCounts.absent} tone="red" />
+            <StatCard label="Weekly Off" value={dayCounts.weeklyOff} tone="slate" />
+            <StatCard label="Holiday" value={dayCounts.holiday} tone="purple" />
+            <StatCard label="Corrected" value={dayCounts.corrected} tone="orange" />
+            <StatCard label="Paid Days" value={dayCounts.paidDays} tone="green" />
           </div>
 
           <Notice tone="info">
@@ -162,46 +261,46 @@ export default function Muster() {
                 <thead>
                   <tr>
                     <th style={{ width: 36 }}>SN</th>
-                    <th className="name-col" style={{ minWidth: 84 }}>Emp ID</th>
-                    <th className="name-col" style={{ minWidth: 180 }}>Employee Name</th>
-                    <th className="name-col">Department</th>
-                    <th className="name-col">Shift</th>
+                    <th className="name-col" style={{ minWidth: 84, cursor: 'pointer' }} onClick={() => { setSortKey('empCode'); setSortDir(sortKey === 'empCode' && sortDir === 'asc' ? 'desc' : 'asc'); }}>Emp ID</th>
+                    <th className="name-col" style={{ minWidth: 180, cursor: 'pointer' }} onClick={() => { setSortKey('name'); setSortDir(sortKey === 'name' && sortDir === 'asc' ? 'desc' : 'asc'); }}>Employee Name</th>
+                    <th className="name-col" style={{ cursor: 'pointer' }} onClick={() => { setSortKey('department'); setSortDir(sortKey === 'department' && sortDir === 'asc' ? 'desc' : 'asc'); }}>Department</th>
+                    <th className="name-col" style={{ cursor: 'pointer' }} onClick={() => { setSortKey('shift'); setSortDir(sortKey === 'shift' && sortDir === 'asc' ? 'desc' : 'asc'); }}>Shift</th>
                     {Array.from({ length: days }, (_, i) => <th key={i}>{i + 1}</th>)}
                     {TOTALS.map(([key, label]) => <th key={key}>{label}</th>)}
-                    <th>OT Hrs</th>
-                    <th>Paid Days</th>
+                    <th style={{ cursor: 'pointer' }} onClick={() => { setSortKey('paidDays'); setSortDir(sortKey === 'paidDays' && sortDir === 'asc' ? 'desc' : 'asc'); }}>OT Hrs</th>
+                    <th style={{ cursor: 'pointer' }} onClick={() => { setSortKey('paidDays'); setSortDir(sortKey === 'paidDays' && sortDir === 'asc' ? 'desc' : 'asc'); }}>Paid Days</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {(data.rows ?? []).map((r: any, idx: number) => (
+                  {rows.map((r: any, idx: number) => (
                     <tr key={r.employeeId}>
                       <td>{idx + 1}</td>
                       <td className="name-col">{r.empCode}</td>
-                      <td className="name-col">{r.name}</td>
+                      <td className="name-col"><Link to={`/employees/${r.employeeId}`}>{r.name}</Link></td>
                       <td className="name-col">{r.department}</td>
                       <td className="name-col">{r.shift}</td>
                       {Array.from({ length: days }, (_, i) => {
                         const date = `${data.from.slice(0, 8)}${String(i + 1).padStart(2, '0')}`;
                         const cell = r.days[date];
                         return (
-                          <td key={i} title={cell ? `${cell.name}${cell.late ? ' · late' : ''}` : ''}>
-                            {cell ? <span className="muster-cell" style={{ color: codes.get(cell.code)?.color }}>{cell.code}{cell.late ? '*' : ''}</span> : ''}
+                          <td key={i} title={cell ? `${cell.name}${cell.late ? ' · late' : ''}${cell.ot ? ' · OT ' + Math.round(cell.ot / 60 * 100) / 100 + 'h' : ''}` : ''} style={{ cursor: 'pointer' }} onClick={() => { setCellPopup({ row: r, date }); setCellCode(cell?.code ?? ''); setCellReason(''); }}>
+                            {cell ? <span className="muster-cell" style={{ color: codes.get(cell.code)?.color ?? (cell.code === 'P+OT' ? '#15803d' : undefined) }}>{cell.code}{cell.late ? '*' : ''}</span> : ''}
                           </td>
                         );
                       })}
                       {TOTALS.map(([key]) => <td key={key}>{r.totals.counts[key] ?? 0}</td>)}
-                      <td>{hours(r.totals.otMinutes)}</td>
+                      <td>{(r.totals.otMinutes / 60).toFixed(2)}</td>
                       <td>{r.totals.paidDays}</td>
                     </tr>
                   ))}
-                  {data.rows.length === 0 ? <tr><td colSpan={6 + days + TOTALS.length + 2} className="table-state">No employees match this selection</td></tr> : null}
+                  {rows.length === 0 ? <tr><td colSpan={6 + days + TOTALS.length + 2} className="table-state">No employees match this selection</td></tr> : null}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td colSpan={5} className="name-col">TOTAL ({data.rows.length} employees)</td>
                     {Array.from({ length: days }, (_, i) => <td key={i} />)}
                     {TOTALS.map(([key]) => <td key={key}>{totals[key] ?? 0}</td>)}
-                    <td>{hours(data.totals.otMinutes)}</td>
+                    <td>{(data.totals.otMinutes / 60).toFixed(2)}</td>
                     <td>{data.totals.paidDays}</td>
                   </tr>
                 </tfoot>
@@ -216,6 +315,14 @@ export default function Muster() {
               <span>Approved By: {data.signatories?.approvedBy ?? ''} ___________________</span>
             </div>
           </Card>
+
+          <Modal open={!!cellPopup} title="Correct day" onClose={() => setCellPopup(null)} footer={<><Button onClick={() => setCellPopup(null)}>Cancel</Button><Button variant="primary" loading={cellBusy} onClick={saveCell}>Save</Button></>}>
+            <div className="stack">
+              <p>{cellPopup?.row?.name} · {cellPopup?.date}</p>
+              <Field label="Code"><Input autoFocus value={cellCode} onChange={(e) => setCellCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === 'Enter') saveCell(); }} /></Field>
+              <Field label="Reason"><Input value={cellReason} onChange={(e) => setCellReason(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveCell(); }} /></Field>
+            </div>
+          </Modal>
         </>
       ) : loading ? <div className="card card-pad"><Spinner /> Loading muster roll…</div> : null}
     </div>

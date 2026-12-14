@@ -6,6 +6,7 @@ import { UPLOAD_DIR } from '../config';
 import { all, get, run, tx } from '../db';
 import { audit } from '../lib/audit';
 import { badRequest, optStr, str } from '../lib/http';
+import { assertDateUnlocked } from './monthLock';
 import type { AuthUser } from '../types';
 import { insertPunches } from './punches';
 import { processAttendance } from './attendance';
@@ -52,6 +53,35 @@ export const IMPORT_KINDS: Record<string, ImportKindDef> = {
       { key: 'email', label: 'Email', aliases: ['email', 'e-mail'] },
       { key: 'address', label: 'Address', aliases: ['address'] },
       { key: 'remarks', label: 'Remarks', aliases: ['remarks', 'note', 'notes'] },
+      { key: 'monthlyGross', label: 'M.Gross', aliases: ['m.gross', 'm gross', 'monthly gross', 'gross salary base', 'basic salary'] },
+      { key: 'basicWage', label: 'Basic Wage', aliases: ['basic wage', 'basic salary wage'] },
+      { key: 'weeklyOffDay', label: 'Weekly Off', aliases: ['weekly off', 'weekly off day', 'off day'] },
+      { key: 'otEligible', label: 'OT Eligible', type: 'boolean', aliases: ['ot eligible', 'overtime eligible'] },
+      { key: 'asl', label: 'ASL', type: 'number', aliases: ['asl'] },
+      { key: 'daysInMonth', label: 'Days In Months', type: 'number', aliases: ['days in months', 'days in month', 'days in months'] },
+      { key: 'workingHours', label: 'Working Hours', type: 'number', aliases: ['working hours', 'work hours', 'hrs'] },
+      { key: 'payableDays', label: 'Payable Days', type: 'number', aliases: ['payable days', 'payble days', 'paid days'] },
+      { key: 'otHours', label: 'OT Hours', type: 'number', aliases: ['ot hours', 'o.t. hours', 'overtime hours'] },
+      { key: 'adjHours', label: 'Adj. Hours', type: 'number', aliases: ['adj. hours', 'adj hours', 'adjustment hours'] },
+      { key: 'adjAmount', label: 'Adj. Amount', type: 'number', aliases: ['adj. amount', 'adj amount', 'adjustment amount'] },
+      { key: 'gatePassHours', label: 'Gate Pass Hours', type: 'number', aliases: ['gate pass hours', 'gatepass hours'] },
+      { key: 'allowances', label: 'Allowances', type: 'number', aliases: ['allowances', 'allownces', 'allowance'] },
+      { key: 'advance', label: 'Advance', type: 'number', aliases: ['advance'] },
+      { key: 'bankName', label: 'Bank Name', aliases: ['bank name'] },
+      { key: 'accountName', label: 'A/C Name', aliases: ['a/c name', 'account name', 'ac name'] },
+      { key: 'accountNumber', label: 'A/c. No.', aliases: ['a/c. no.', 'a/c no', 'account number', 'ac no'] },
+      { key: 'panNumber', label: 'Pan No', aliases: ['pan no', 'pan number'] },
+      { key: 'ssfName', label: 'SSF Name', aliases: ['ssf name'] },
+      { key: 'ssfNumber', label: 'SSF No', aliases: ['ssf no', 'ssf number'] },
+      { key: 'nationality', label: 'Nationality', aliases: ['nationality'] },
+      { key: 'maritalStatus', label: 'Marital Status', aliases: ['marital status', 'maritalstatus'] },
+      { key: 'ssfImplemented', label: 'SSF Implemented', type: 'boolean', aliases: ['ssf implemented', 'ssfimplemented'] },
+      { key: 'centreCode', label: 'Centre Code', aliases: ['centre code', 'center code'] },
+      { key: 'centreName', label: 'Centre Name', aliases: ['centre name', 'center name'] },
+      { key: 'fieldDepartment', label: 'Field Department', aliases: ['field department'] },
+      { key: 'department', label: 'Department', aliases: ['department', 'dept'] },
+      { key: 'section', label: 'Section', aliases: ['section'] },
+      { key: 'designation', label: 'Designation', aliases: ['designation'] },
     ],
   },
   punches: {
@@ -80,6 +110,13 @@ export const IMPORT_KINDS: Record<string, ImportKindDef> = {
   },
 };
 
+function roundHalfEven(n: number): number {
+  const f = Math.floor(n);
+  const frac = n - f;
+  if (frac < 0.5) return f;
+  if (frac > 0.5) return f + 1;
+  return (f % 2 === 0) ? f : f + 1;
+}
 export function normalizeHeader(h: string): string {
   return h.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -467,6 +504,12 @@ export function commitImport(
   if (!data) throw badRequest('Please preview the file again before importing');
 
   const resolved = resolveRows(input.kind, data.rows, input.mapping);
+  if (input.kind === 'roster') {
+    for (const r of resolved) {
+      if (r.errors.length) continue;
+      if (r.values.date) assertDateUnlocked(String(r.values.date));
+    }
+  }
   const result: CommitResult = { batchId: 0, inserted: 0, updated: 0, skipped: 0, rejected: 0, issues: [] };
   const policy = input.options?.policy ?? 'update';
   const batch = run(
@@ -561,7 +604,9 @@ export function commitImport(
             run(
               `UPDATE employees SET name = ?, biometric_id = ?, branch_id = ?, department_id = ?, section = ?, designation = ?, grade = ?,
                  category = ?, status = ?, doj = ?, dol = ?, supervisor_id = ?, hod_id = ?, shift_id = ?, phone = ?, email = ?, address = ?, remarks = ?,
-                 designation_id = ?, grade_id = ?, category_id = ?, status_id = ?, updated_at = datetime('now')
+                 designation_id = ?, grade_id = ?, category_id = ?, status_id = ?,
+                 monthly_gross = ?, basic_wage = ?, weekly_off_day = ?, asl = ?, days_in_month = ?, working_hours = ?, payable_days = ?, ot_hours = ?, adj_hours = ?, adj_amount = ?, gate_pass_hours = ?, allowances = ?, advance = ?, bank_name = ?, account_name = ?, account_number = ?, pan_number = ?, ssf_name = ?, ssf_number = ?, nationality = ?, marital_status = ?, ssf_implemented = ?, centre_code = ?, centre_name = ?, field_department = ?, ot_eligible = ?,
+                 updated_at = datetime('now')
                WHERE id = ?`,
               r.values.name || existing.name,
               bio ?? existing.biometric_id,
@@ -585,6 +630,32 @@ export function commitImport(
               gradeRef,
               categoryRef,
               statusRef,
+              r.values.monthlyGross != null && r.values.monthlyGross !== '' ? roundHalfEven(Number(r.values.monthlyGross)) : existing.monthly_gross,
+              r.values.basicWage != null && r.values.basicWage !== '' ? Number(r.values.basicWage) : existing.basic_wage,
+              r.values.weeklyOffDay || existing.weekly_off_day,
+              r.values.asl != null && r.values.asl !== '' ? Number(r.values.asl) : existing.asl,
+              r.values.daysInMonth != null && r.values.daysInMonth !== '' ? Number(r.values.daysInMonth) : existing.days_in_month,
+              r.values.workingHours != null && r.values.workingHours !== '' ? Number(r.values.workingHours) : existing.working_hours,
+              r.values.payableDays != null && r.values.payableDays !== '' ? Number(r.values.payableDays) : existing.payable_days,
+              r.values.otHours != null && r.values.otHours !== '' ? Number(r.values.otHours) : existing.ot_hours,
+              r.values.adjHours != null && r.values.adjHours !== '' ? Number(r.values.adjHours) : existing.adj_hours,
+              r.values.adjAmount != null && r.values.adjAmount !== '' ? Number(r.values.adjAmount) : existing.adj_amount,
+              r.values.gatePassHours != null && r.values.gatePassHours !== '' ? Number(r.values.gatePassHours) : existing.gate_pass_hours,
+              r.values.allowances != null && r.values.allowances !== '' ? Number(r.values.allowances) : existing.allowances,
+              r.values.advance != null && r.values.advance !== '' ? Number(r.values.advance) : existing.advance,
+              r.values.bankName || existing.bank_name,
+              r.values.accountName || existing.account_name,
+              r.values.accountNumber || existing.account_number,
+              r.values.panNumber || existing.pan_number,
+              r.values.ssfName || existing.ssf_name,
+              r.values.ssfNumber || existing.ssf_number,
+              r.values.nationality || existing.nationality,
+              r.values.maritalStatus || existing.marital_status,
+              r.values.ssfImplemented != null && r.values.ssfImplemented !== '' ? (['1','yes','y','true'].includes(String(r.values.ssfImplemented).toLowerCase()) ? 1 : 0) : existing.ssf_implemented,
+              r.values.centreCode || existing.centre_code,
+              r.values.centreName || existing.centre_name,
+              r.values.fieldDepartment || existing.field_department,
+              (r.values.otEligible == null || r.values.otEligible === '') ? existing.ot_eligible : (r.values.otEligible ? 1 : 0),
               existing.id,
             );
             result.updated++;
@@ -599,8 +670,10 @@ export function commitImport(
             });
           } else {
             run(
-              `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, section, designation, grade, category, status, doj, dol, supervisor_id, hod_id, shift_id, phone, email, address, remarks, created_by, designation_id, grade_id, category_id, status_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              `INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, section, designation, grade, category, status, doj, dol, supervisor_id, hod_id, shift_id, phone, email, address, remarks, created_by, designation_id, grade_id, category_id, status_id,
+                 monthly_gross, basic_wage, weekly_off_day, asl, days_in_month, working_hours, payable_days, ot_hours, adj_hours, adj_amount, gate_pass_hours, allowances, advance, bank_name, account_name, account_number, pan_number, ssf_name, ssf_number, nationality, marital_status, ssf_implemented, centre_code, centre_name, field_department, ot_eligible)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               empCode,
               bio,
               r.values.name,
@@ -625,6 +698,32 @@ export function commitImport(
               fullRefs.gradeId,
               fullRefs.categoryId,
               fullRefs.statusId,
+              r.values.monthlyGross != null && r.values.monthlyGross !== '' ? roundHalfEven(Number(r.values.monthlyGross)) : 0,
+              r.values.basicWage != null && r.values.basicWage !== '' ? Number(r.values.basicWage) : 12170,
+              r.values.weeklyOffDay || null,
+              r.values.asl != null && r.values.asl !== '' ? Number(r.values.asl) : 0,
+              r.values.daysInMonth != null && r.values.daysInMonth !== '' ? Number(r.values.daysInMonth) : 30,
+              r.values.workingHours != null && r.values.workingHours !== '' ? Number(r.values.workingHours) : 8,
+              r.values.payableDays != null && r.values.payableDays !== '' ? Number(r.values.payableDays) : 0,
+              r.values.otHours != null && r.values.otHours !== '' ? Number(r.values.otHours) : 0,
+              r.values.adjHours != null && r.values.adjHours !== '' ? Number(r.values.adjHours) : 0,
+              r.values.adjAmount != null && r.values.adjAmount !== '' ? Number(r.values.adjAmount) : 0,
+              r.values.gatePassHours != null && r.values.gatePassHours !== '' ? Number(r.values.gatePassHours) : 0,
+              r.values.allowances != null && r.values.allowances !== '' ? Number(r.values.allowances) : 0,
+              r.values.advance != null && r.values.advance !== '' ? Number(r.values.advance) : 0,
+              r.values.bankName || null,
+              r.values.accountName || null,
+              r.values.accountNumber || null,
+              r.values.panNumber || null,
+              r.values.ssfName || null,
+              r.values.ssfNumber || null,
+              r.values.nationality || null,
+              r.values.maritalStatus || null,
+              r.values.ssfImplemented != null && r.values.ssfImplemented !== '' ? (['1','yes','y','true'].includes(String(r.values.ssfImplemented).toLowerCase()) ? 1 : 0) : 0,
+              r.values.centreCode || null,
+              r.values.centreName || null,
+              r.values.fieldDepartment || null,
+              r.values.otEligible ? 1 : 0,
             );
             result.inserted++;
           }
@@ -670,6 +769,18 @@ export function commitImport(
             result.rejected++;
             result.issues.push({ row: r.rowNumber, message: `Unknown shift code: ${r.values.shift}` });
             continue;
+          }
+          const empFull = get<any>('SELECT contractor_id, work_location FROM employees WHERE id = ?', emp.id);
+          if (empFull?.contractor_id) {
+            const rule = get<any>('SELECT allowed_shift_ids FROM contractor_rules WHERE contractor_id = ? AND (work_location = ? OR work_location = \'All\') ORDER BY CASE work_location WHEN ? THEN 0 ELSE 1 END LIMIT 1', empFull.contractor_id, empFull.work_location ?? 'All', empFull.work_location ?? 'All');
+            if (rule) {
+              const allowed = JSON.parse(rule.allowed_shift_ids || '[]');
+              if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(shiftId)) {
+                result.rejected++;
+                result.issues.push({ row: r.rowNumber, message: `Shift ${r.values.shift} is not allowed for this employee's contractor` });
+                continue;
+              }
+            }
           }
           const existing = get<any>('SELECT * FROM roster WHERE employee_id = ? AND date = ?', emp.id, r.values.date);
           const weekOff = r.values.weekOff ? 1 : 0;

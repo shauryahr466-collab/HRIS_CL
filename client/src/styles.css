@@ -377,6 +377,11 @@ input, select, textarea { font-family: inherit; font-size: var(--fs-body); }
 .table-state { padding: 34px !important; text-align: center; color: var(--muted); }
 .table-compact .data-table tbody td { padding: 4px 7px; }
 .data-table input[type='checkbox'] { width: 15px; height: 15px; cursor: pointer; }
+/* 1280 and 1366 wide screens: tighter cell padding keeps a wide table inside the
+   card instead of needing a sideways scroll. */
+@media (max-width: 1440px) {
+  .data-table thead th, .data-table tbody td, .data-table tfoot td { padding-left: 7px; padding-right: 7px; }
+}
 .scroll-note { font-size: var(--fs-2xs); color: var(--muted-2); padding: 6px 2px 0; }
 
 .pagination { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 2px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); }
@@ -535,6 +540,13 @@ input, select, textarea { font-family: inherit; font-size: var(--fs-body); }
 .muster-cell.PH { color: #6d28d9; }
 .muster-cell.PL { color: #1d4ed8; }
 .muster-cell.UL { color: #b45309; }
+
+@media print {
+  .sidebar, .filters, .card .row, .btn, .legend { display: none !important; }
+  .table-wrap { max-height: none !important; overflow: visible !important; }
+  .muster-table { font-size: 8px; }
+  body { margin: 0; }
+}
 .muster-cell.MP { color: #c2410c; }
 .muster-cell.HD { color: #a16207; }
 .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--fs-2xs); color: var(--muted); }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, download, qs, hours } from '../api';
+import { api, download, money, qs, hours } from '../api';
 import { useDebounced, useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import {
@@ -8,6 +8,7 @@ import {
 } from '../ui';
 import { dualDate } from '../bs';
 import { type StepDef, type SectionDef, showIfHolds, sectionsFor, stepsFor } from '../formLayout';
+import DashboardStrip from '../components/DashboardStrip';
 
 interface EmployeeRow {
   id: number;
@@ -29,6 +30,9 @@ interface EmployeeRow {
   pf_number: string | null;
   esi_number: string | null;
   daily_wage_rate: number;
+  unit_price: number;
+  designation_rate: number | null;
+  effective_unit_price: number | null;
   verification_status: string;
   verification_remarks: string | null;
   department: string | null;
@@ -58,7 +62,7 @@ interface EmployeeRow {
 const emptyForm = {
   empCode: '', name: '', fatherName: '', biometricId: '', biometricDeviceId: '', contractorId: '',
   workLocation: '', skillCategory: '', idDocumentType: '', idNumber: '', bankAccount: '', pfNumber: '', esiNumber: '',
-  dailyWageRate: '', departmentId: '', shiftId: '', section: '', designation: '',
+  dailyWageRate: '', unitPrice: '', departmentId: '', shiftId: '', section: '', designation: '',
   grade: '', category: 'Contract', status: 'active', doj: '', dol: '', supervisorId: '', hodId: '', phone: '', email: '',
   address: '', remarks: '',
 };
@@ -112,7 +116,7 @@ const LAYOUT: SectionDef[] = [
   ]},
   { key: 's3', step: 'employment', title: 'Joining, status and wage', hint: null, rows: [
     { name: 'status', width: 4 }, { name: 'doj', width: 4 }, { name: 'dol', width: 4, showIf: 'status=separated' },
-    { name: 'dailyWageRate', width: 4 },
+    { name: 'dailyWageRate', width: 4 }, { name: 'unitPrice', width: 4 },
   ]},
   { key: 's4', step: 'bank', title: 'Bank and statutory numbers', hint: 'Stored in full as required. Hide these fields from selected users in the permissions step.', rows: [
     { name: 'bankAccount', width: 6 }, { name: 'pfNumber', width: 6 }, { name: 'esiNumber', width: 6 },
@@ -144,6 +148,7 @@ function renderField(name: string, form: any, update: (patch: any) => void, opts
     case 'pfNumber': return <Field label="PF Number"><Input value={form.pfNumber} onChange={(e) => update({ pfNumber: e.target.value })} /></Field>;
     case 'esiNumber': return <Field label="ESI Number"><Input value={form.esiNumber} onChange={(e) => update({ esiNumber: e.target.value })} /></Field>;
     case 'dailyWageRate': return <Field label="Daily Wage Rate (NPR)"><Input type="number" min="0" step="0.01" value={form.dailyWageRate} onChange={(e) => update({ dailyWageRate: e.target.value })} /></Field>;
+    case 'unitPrice': return <Field label="Unit price override (NPR)" hint="Leave empty to use the designation rate. Set a number only to override it."><Input type="number" min="0" step="0.01" value={form.unitPrice} onChange={(e) => update({ unitPrice: e.target.value })} /></Field>;
     case 'biometricDeviceId': return <Field label="Biometric Device" hint="One device per employee"><Select value={form.biometricDeviceId} onChange={(e) => update({ biometricDeviceId: e.target.value })}><option value="">—</option>{opts.devices.map((d: any) => <option key={d.id} value={d.id}>{d.name}{d.serial_number ? ` · ${d.serial_number}` : ''}{d.is_enabled ? '' : ' (disabled)'}</option>)}</Select></Field>;
     case 'biometricId': return <Field label="Biometric / Device ID" hint="Must match the ID enrolled on the selected ZKTeco device"><Input value={form.biometricId} onChange={(e) => update({ biometricId: e.target.value })} /></Field>;
     case 'departmentId': return <Field label="Department"><Select value={form.departmentId} onChange={(e) => update({ departmentId: e.target.value })}><option value="">—</option>{opts.departments.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}</Select></Field>;
@@ -205,6 +210,7 @@ export default function Employees() {
   const [actionForm, setActionForm] = useState({ departmentId: '', branchId: '', effectiveDate: new Date().toISOString().slice(0, 10), date: new Date().toISOString().slice(0, 10), reason: '' });
 
   const meta = useFetch<any>('/employees/options');
+  const { data: strip } = useFetch<any>('/employees-strip');
   const path = useMemo(
     () => `/employees${qs({ search: debounced, contractorId, workLocation, departmentId, status, verificationStatus, page, pageSize })}`,
     [debounced, contractorId, workLocation, departmentId, status, verificationStatus, page],
@@ -257,6 +263,7 @@ export default function Employees() {
       pfNumber: emp.pf_number ?? '',
       esiNumber: emp.esi_number ?? '',
       dailyWageRate: emp.daily_wage_rate ?? '',
+      unitPrice: emp.unit_price ? emp.unit_price : '',
       departmentId: emp.department_id ?? '',
       shiftId: emp.shift_id ?? '',
       section: emp.section ?? '',
@@ -380,6 +387,15 @@ export default function Employees() {
     { key: 'work_location', header: 'Location', render: (r) => r.work_location || <span className="badge tone-amber">not set</span> },
     { key: 'department', header: 'Department' },
     { key: 'designation', header: 'Designation' },
+    {
+      key: 'effective_unit_price',
+      header: 'Rate',
+      render: (r) => {
+        const rate = Number(r.effective_unit_price ?? 0);
+        if (!rate) return <span className="muted">—</span>;
+        return <span>{money(rate)}<br /><span className="small muted">{Number(r.unit_price) > 0 ? 'override' : 'from designation'}</span></span>;
+      },
+    },
     { key: 'skill_category', header: 'Skill' },
     { key: 'biometric_id', header: 'Biometric', width: 95, render: (r) => r.biometric_id ? <span>{r.biometric_id}<br /><span className="small muted">{r.device_name || 'no device'}</span></span> : <span className="badge tone-amber">unmapped</span> },
     { key: 'verification_status', header: 'Verification', render: (r) => <span className={`badge tone-${r.verification_status === 'verified' ? 'green' : r.verification_status === 'rejected' ? 'red' : 'amber'}`}>{r.verification_status}</span> },
@@ -416,7 +432,13 @@ export default function Employees() {
   const steps = stepsFor(formLayout, sections);
 
   return (
-    <div className="stack">
+    <>
+      <DashboardStrip items={strip ? [
+        { label: 'Active', value: strip.active, to: '/employees' },
+        { label: 'Inactive', value: strip.inactive, to: '/employees' },
+        { label: 'No verification', value: strip.noVerify, to: '/employees' },
+      ] : []} />
+      <div className="stack">
       <PageHeader
         title="Employee Master"
         subtitle="Central employee register with biometric mapping, department transfers and separation history."
@@ -701,6 +723,7 @@ export default function Employees() {
         ) : null}
       </Modal>
     </div>
+    </>
   );
 }
 

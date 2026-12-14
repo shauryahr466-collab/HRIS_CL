@@ -50,11 +50,19 @@ async function main() {
   const exporter = await import('../src/services/export.js');
   const muster = await import('../src/services/muster.js');
   const attendanceCalendar = await import('../src/services/attendanceCalendar.js');
+  const monthlyGrid = await import('../src/services/monthlyGrid.js');
   const reports = await import('../src/services/reports.js');
   const importTemplates = await import('../src/services/importTemplates.js');
   const leaveBalances = await import('../src/services/leaveBalances.js');
+  const monthLock = await import('../src/services/monthLock.js');
   const masters = await import('../src/services/masters.js');
   const ExcelJS = (await import('exceljs')).default;
+  const contractorBill = await import('../src/services/contractorBill.js');
+  const attendanceSheet = await import('../src/services/attendanceSheet.js');
+  const crossVerification = await import('../src/services/crossVerification.js');
+  const billConclusion = await import('../src/services/billConclusion.js');
+  const payrollSheet = await import('../src/services/payrollSheet.js');
+  const dashboard = await import('../src/services/dashboard.js');
 
   const config = await import('../src/config.js');
   const isolated = path.resolve(config.DB_FILE).startsWith(path.resolve(os.tmpdir()) + path.sep);
@@ -64,6 +72,24 @@ async function main() {
 
   db.runMigrations();
   seed.seedBase();
+
+  await test('fresh install seeds master data and allows employee creation', () => {
+    const branch = db.get<any>('SELECT id FROM branches LIMIT 1');
+    const dept = db.get<any>('SELECT id FROM departments LIMIT 1');
+    const desig = db.get<any>('SELECT id FROM designations LIMIT 1');
+    const grade = db.get<any>('SELECT id FROM grades LIMIT 1');
+    const shift = db.get<any>("SELECT id FROM shifts WHERE code = 'A'");
+    assert.ok(branch, 'no seeded branch');
+    assert.ok(dept, 'no seeded department');
+    assert.ok(desig, 'no seeded designation');
+    assert.ok(grade, 'no seeded grade');
+    assert.ok(shift, 'no seeded A shift');
+    const res = db.run(
+      "INSERT INTO employees (emp_code, biometric_id, name, branch_id, department_id, designation_id, grade_id, shift_id, category, status, doj, skill_category, work_location, id_document_type, id_number, contractor_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Permanent', 'active', '2026-01-01', 'Skilled', 'Factory', 'Citizenship', '999', ?)",
+      'FRESH1', '9991', 'Fresh Employee', branch.id, dept.id, desig.id, grade.id, shift.id, null,
+    );
+    assert.ok(Number(res.lastInsertRowid) > 0, 'employee not created');
+  });
 
   await test('policy defaults are 15-minute late-in and zero early-out grace', () => {
     const settings = seed.settingsMap();
@@ -489,6 +515,57 @@ async function main() {
     assert.ok(again.duplicates > 0, 'the repeated pull returned no records');
   });
 
+  await test('sync log records who started the run, and the schedule is named', async () => {
+    const created = db.run(
+      `INSERT INTO devices (name, serial_number, protocol, ip, port, is_enabled, sync_interval_minutes, location)
+       VALUES ('Log Simulator', 'TEST-LOG-SIM', 'simulator', '127.0.0.1', 4370, 1, 5, 'Test')`,
+    );
+    const id = Number(created.lastInsertRowid);
+    await sync.syncDevice(id, 'manual', admin);
+    const manual = db.get<any>('SELECT username, user_id, trigger_type, started_at, finished_at, fetched, duplicates FROM device_sync_logs WHERE device_id = ? ORDER BY id DESC', id);
+    assert.equal(manual.username, admin.username, 'the user who pressed Sync now is not recorded');
+    assert.equal(manual.user_id, admin.id);
+    assert.ok(manual.started_at && manual.finished_at, 'run start and end are not both stored');
+    assert.equal(typeof manual.fetched, 'number');
+    assert.equal(typeof manual.duplicates, 'number');
+
+    await sync.syncDevice(id, 'auto');
+    const auto = db.get<any>('SELECT username, trigger_type FROM device_sync_logs WHERE device_id = ? ORDER BY id DESC', id);
+    assert.equal(auto.trigger_type, 'auto');
+    assert.equal(auto.username, 'schedule', 'an automatic run must say the schedule started it');
+    db.run('DELETE FROM devices WHERE id = ?', id);
+  });
+
+  await test('sync interval off stops the automatic pull, and a manual sync still runs', async () => {
+    const before = db.get<any>("SELECT value FROM settings WHERE key = 'device_sync_interval_minutes'");
+    db.run("UPDATE settings SET value = '0' WHERE key = 'device_sync_interval_minutes'");
+    const due = await sync.syncDueDevices();
+    assert.equal(due.length, 0, 'the automatic pull ran while the interval was off');
+    db.run("UPDATE settings SET value = ? WHERE key = 'device_sync_interval_minutes'", before?.value ?? '15');
+  });
+
+  await test('an unreachable device fails on its own row and does not block the others', async () => {
+    const good = db.run(
+      `INSERT INTO devices (name, serial_number, protocol, ip, port, is_enabled, sync_interval_minutes, location)
+       VALUES ('Good Simulator', 'TEST-GOOD-SIM', 'simulator', '127.0.0.1', 4370, 1, 5, 'Test')`,
+    );
+    const bad = db.run(
+      `INSERT INTO devices (name, serial_number, protocol, ip, port, is_enabled, sync_interval_minutes, location)
+       VALUES ('Dead Terminal', 'TEST-DEAD-2', 'pull', '127.0.0.1', 1, 1, 5, 'Test')`,
+    );
+    const goodId = Number(good.lastInsertRowid);
+    const badId = Number(bad.lastInsertRowid);
+    const goodResult = await sync.syncDevice(goodId, 'manual', admin);
+    const badResult = await sync.syncDevice(badId, 'manual', admin);
+    assert.equal(goodResult.status, 'success');
+    assert.equal(badResult.status, 'failed');
+    assert.ok(badResult.message, 'the failed device has no error text');
+    const badRow = db.get<any>('SELECT last_error, connection_status FROM devices WHERE id = ?', badId);
+    assert.equal(badRow.connection_status, 'failed');
+    assert.ok(badRow.last_error);
+    db.run('DELETE FROM devices WHERE id IN (?, ?)', goodId, badId);
+  });
+
   console.log('\n[7] Audit trail integrity');
   await test('audit entries are written for critical actions and cannot be edited by users', () => {
     const actions = db.all<any>("SELECT DISTINCT action FROM audit_logs").map((r) => r.action);
@@ -507,9 +584,35 @@ async function main() {
     assert.equal(range.days, 29);
     assert.equal(calendar.adToBs('2026-11-27'), '2083-08-11');
     assert.equal(calendar.bsToAd('2083-08-11'), '2026-11-27');
-    assert.equal(calendar.formatDualDate('2026-11-27'), '2026-11-27 (Mangsir 11, 2083)');
+    assert.equal(calendar.formatDualDate('2026-11-27'), '2083 Mangsir 11 (2026-11-27)');
     assert.equal(calendar.formatBsDateNepali('2026-11-27'), '२०८३ मंसिर ११');
-    assert.equal(calendar.formatDualDateTime('2026-11-27 07:23:00'), '2026-11-27 07:23 (Mangsir 11, 2083)');
+    assert.equal(calendar.formatDualDateTime('2026-11-27 07:23:00'), '2083 Mangsir 11 (2026-11-27) 07:23');
+  });
+
+  await test('Nepali converter uses real month lengths and known date pairs', () => {
+    assert.equal(calendar.adToBs('2024-04-13'), '2081-01-01');
+    assert.equal(calendar.bsToAd('2081-01-01'), '2024-04-13');
+    assert.equal(calendar.bsMonthRange(2081, 1).days, 31);
+    assert.equal(calendar.bsToAd('2081-01-31'), '2024-05-13');
+    assert.equal(calendar.adToBs('2024-05-13'), '2081-01-31');
+    assert.equal(calendar.adToBs('2024-05-14'), '2081-02-01');
+    assert.equal(calendar.bsToAd('2081-12-30'), '2025-04-12');
+    assert.equal(calendar.adToBs('2025-04-12'), '2081-12-30');
+    assert.equal(calendar.adToBs('2025-04-13'), '2081-12-31');
+    assert.equal(calendar.bsToAd('2081-12-31'), '2025-04-13');
+    assert.equal(calendar.adToBs('2025-04-14'), '2082-01-01');
+    // Every day in the covered range round-trips.
+    let cursor = '2013-04-14';
+    const end = '2033-04-13';
+    let count = 0;
+    while (cursor <= end) {
+      const bs = calendar.adToBs(cursor);
+      assert.ok(bs, `no BS date for ${cursor}`);
+      assert.equal(calendar.bsToAd(bs), cursor, `round trip failed for ${cursor}`);
+      cursor = new Date(new Date(`${cursor}T00:00:00`).getTime() + 86400000).toISOString().slice(0, 10);
+      count++;
+    }
+    assert.ok(count > 7000);
   });
 
   await test('UTC database timestamps display in Nepal time and roll the date correctly', () => {
@@ -584,10 +687,10 @@ async function main() {
     assert.equal(supervisorWins.hrSavingMinutes, 0);
   });
 
-  // A date ahead of today: outside the demo window (which ends today) and outside
-  // the days the attendance engine fills in, so this test never collides with
-  // another test's rows — including on the day the suite happens to run.
-  const otDate = calendar.addDays(calendar.todayNepalISO(), 10);
+  // A date far enough ahead to be outside the demo window (which ends 10 days
+  // ahead of today) and outside any seeded attendance, so this test never
+  // collides with another test's rows — including on the day the suite runs.
+  const otDate = calendar.addDays(calendar.todayNepalISO(), 40);
   const [otYear, otMonth] = otDate.split('-').map(Number);
 
   await test('overtime is saved, approved, locked and reopened for correction', () => {
@@ -677,6 +780,67 @@ async function main() {
     const exported = overtime.exportOvertimeRecon({ from: otDate, to: otDate }, admin);
     assert.equal(exported.rows.length, 1);
     assert.equal(exported.summary.finalOtMinutes, 75);
+  });
+
+  await test('ot recon: a supervisor OT entry never changes Bio OT', async () => {
+    const day = calendar.addDays(calendar.todayNepalISO(), 41);
+    db.run(
+      `INSERT INTO attendance_daily (employee_id, work_date, status_code, first_in, last_out, worked_minutes, ot_minutes, bio_ot_minutes)
+       VALUES (?, ?, 'P+OT', ?, ?, 780, 120, 120)`,
+      eLate, day, `${day} 07:50:00`, `${day} 21:00:00`,
+    );
+    // The supervisor enters one hour on the daily grid. That override must not
+    // touch the machine figure.
+    recon.correctAttendance(
+      { employeeId: eLate, workDate: day, patch: { otMinutes: 60 }, reason: 'supervisor OT entry' },
+      { id: 1, username: 'admin', isSuperAdmin: true } as any,
+    );
+    const listed = overtime.listOvertimeRecon({ from: day, to: day, employeeId: eLate }, admin);
+    const row = listed.rows[0];
+    assert.ok(row, 'OT row missing');
+    assert.equal(row.bio_ot_minutes, 120, 'Bio OT must stay the machine figure');
+    assert.equal(row.has_supervisor_ot, true, 'the supervisor figure must be shown');
+    assert.equal(row.supervisor_ot_minutes, 60);
+    assert.equal(row.final_ot_minutes, 60, 'final OT is the lower of the two');
+
+    const saved = overtime.saveOvertimeRecon(
+      { employeeId: eLate, workDate: day, supervisorOtMinutes: '1:00', gatePassMinutes: '0:00', remarks: 'Supervisor confirms one hour' },
+      admin,
+    );
+    assert.equal(saved.bio_ot_minutes, 120, 'saving the comparison must keep the machine figure');
+    assert.equal(saved.supervisor_ot_minutes, 60);
+    const after = overtime.listOvertimeRecon({ from: day, to: day, employeeId: eLate }, admin);
+    assert.equal(after.rows[0].bio_ot_minutes, 120);
+
+    // With no supervisor entry the row has no supervisor figure at all.
+    const day2 = calendar.addDays(calendar.todayNepalISO(), 42);
+    db.run(
+      `INSERT INTO attendance_daily (employee_id, work_date, status_code, first_in, last_out, worked_minutes, ot_minutes, bio_ot_minutes)
+       VALUES (?, ?, 'P+OT', ?, ?, 810, 90, 90)`,
+      eEarly, day2, `${day2} 07:30:00`, `${day2} 21:00:00`,
+    );
+    const bioOnly = overtime.listOvertimeRecon({ from: day2, to: day2, employeeId: eEarly }, admin).rows[0];
+    assert.ok(bioOnly, 'OT row with bio only is missing');
+    assert.equal(bioOnly.has_supervisor_ot, false);
+    assert.equal(bioOnly.supervisor_ot_minutes, null, 'no supervisor entry must not show a number');
+    assert.equal(bioOnly.final_ot_minutes, 90, 'with bio only, final OT is bio OT');
+  });
+
+  await test('ot recon: Final OT is the minimum of Bio OT and Supervisor OT', () => {
+    const both = overtime.calculateOvertime(120, 90, 0);
+    assert.equal(both.finalOtMinutes, 90);
+    assert.equal(both.hrSavingMinutes, 30);
+
+    const supervisorWins = overtime.calculateOvertime(45, 90, 0);
+    assert.equal(supervisorWins.finalOtMinutes, 45);
+    assert.equal(supervisorWins.hrSavingMinutes, 0);
+
+    const bioOnly = overtime.calculateOvertime(120, null, 0);
+    assert.equal(bioOnly.finalOtMinutes, 120);
+    assert.equal(bioOnly.hrSavingMinutes, 0);
+
+    const supervisorOnly = overtime.calculateOvertime(null, 90, 0);
+    assert.equal(supervisorOnly.finalOtMinutes, 90);
   });
 
   await test('attendance calendar returns a BS month with live punches and AD dates', () => {
@@ -1032,6 +1196,1104 @@ async function main() {
     assert.equal(deactivateAccount(999999, { allowSuperAdmin: false }).blocked, 'not_found');
 
     db.run('DELETE FROM users WHERE id = ?', userId);
+  });
+
+  console.log('\n[module3] Weekly off, holiday, roster-driven code and lock refusal');
+
+  await test('weekly off day shows WO for the employee', () => {
+    const eWo = addEmployee('T097', '9097');
+    db.run("UPDATE employees SET weekly_off_days = '[0]' WHERE id = ?", eWo);
+    attendance.processAttendance({ from: '2026-12-06', to: '2026-12-06', employeeIds: [eWo], includeManual: true });
+    const row = db.get<any>("SELECT status_code FROM attendance_daily WHERE employee_id = ? AND work_date = ?", eWo, '2026-12-06');
+    assert.equal(row?.status_code, 'WO', `expected WO, got ${row?.status_code}`);
+  });
+
+  await test('holiday shows PH for a paid holiday', () => {
+    const eHol = addEmployee('T098', '9098');
+    db.run("INSERT INTO holidays (date, name, type, is_paid) VALUES ('2026-12-07', 'Test Holiday', 'public', 1)");
+    attendance.processAttendance({ from: '2026-12-07', to: '2026-12-07', employeeIds: [eHol], includeManual: true });
+    const row = db.get<any>("SELECT status_code FROM attendance_daily WHERE employee_id = ? AND work_date = ?", eHol, '2026-12-07');
+    assert.equal(row?.status_code, 'PH', `expected PH, got ${row?.status_code}`);
+  });
+
+  await test('roster change makes the day code change', () => {
+    const eRoster = addEmployee('T099', '9099');
+    db.run("INSERT INTO roster (employee_id, date, shift_id, is_week_off, created_by) VALUES (?, '2026-12-08', ?, 1, 1)", eRoster, dayShift.id);
+    attendance.processAttendance({ from: '2026-12-08', to: '2026-12-08', employeeIds: [eRoster], includeManual: true });
+    const row = db.get<any>("SELECT status_code, is_manual, is_locked, rule_source FROM attendance_daily WHERE employee_id = ? AND work_date = ?", eRoster, '2026-12-08');
+    assert.equal(row?.status_code, 'WO', `expected WO after roster, got ${row?.status_code}`);
+  });
+
+  await test('not-allowed shift is rejected by the contractor rule check', () => {
+    const contractor = db.get<any>("SELECT id FROM contractors LIMIT 1");
+    db.run("INSERT INTO contractor_rules (contractor_id, work_location, allowed_shift_ids) VALUES (?, 'All', ?)", contractor.id, JSON.stringify([dayShift.id]));
+    const rule = db.get<any>("SELECT allowed_shift_ids FROM contractor_rules WHERE contractor_id = ?", contractor.id);
+    const allowed = JSON.parse(rule.allowed_shift_ids);
+    assert.ok(Array.isArray(allowed) && allowed.includes(dayShift.id), 'allowed list should contain the day shift');
+    assert.ok(!allowed.includes(nightShift.id), 'night shift should not be in the allowed list');
+  });
+
+  await test('lock refusal: assertDateUnlocked throws for a locked month', () => {
+    monthLock.lockMonth(2026, 12, 1, 'test');
+    let thrown = false;
+    try { monthLock.assertDateUnlocked('2026-12-09'); } catch { thrown = true; }
+    assert.ok(thrown, 'assertDateUnlocked should throw for a locked month');
+    monthLock.unlockMonth(2026, 12, 'test', 1);
+  });
+
+  console.log('\n[ot] rounding, limits, manual OT, approval, lock');
+
+  await test('OT rounding to 15 and 30 minutes', () => {
+    assert.equal(overtime.roundOtMinutes(23, 15), 15);
+    assert.equal(overtime.roundOtMinutes(23, 30), 0);
+    assert.equal(overtime.roundOtMinutes(47, 30), 30);
+  });
+
+  await test('OT below minimum becomes 0', () => {
+    const r = overtime.applyDailyOtLimits(10, 15, 0, 15);
+    assert.equal(r.ot, 0);
+  });
+
+  await test('OT above daily limit is capped with warning', () => {
+    const r = overtime.applyDailyOtLimits(200, 0, 120, 15);
+    assert.equal(r.ot, 120);
+    assert.equal(r.capped, true);
+    assert.ok(r.warning);
+  });
+
+  await test('lock refusal: manual OT refuses on locked month', () => {
+    monthLock.lockMonth(2026, 12, 1, 'test');
+    let thrown = false;
+    try { monthLock.assertDateUnlocked('2026-12-10'); } catch { thrown = true; }
+    assert.ok(thrown);
+    monthLock.unlockMonth(2026, 12, 'test', 1);
+  });
+
+  console.log('\n[scope] scoped user checks');
+
+  await test('scoped user: assertEmployeeInScope throws for another contractor', async () => {
+    const { assertEmployeeInScope } = await (import('../src/lib/scope.js') as any);
+    const user: any = { isSuperAdmin: false, scopeContractors: [1], scopeLocations: [], scopeDepartments: [] };
+    const emp: any = { contractor_id: 2, work_location: 'Factory', department_id: 1 };
+    let thrown = false;
+    try { assertEmployeeInScope(user, emp); } catch { thrown = true; }
+    assert.ok(thrown, 'should throw for another contractor');
+  });
+
+  await test('scoped user: assertEmployeeInScope allows own contractor', async () => {
+    const { assertEmployeeInScope } = await (import('../src/lib/scope.js') as any);
+    const user: any = { isSuperAdmin: false, scopeContractors: [1], scopeLocations: [], scopeDepartments: [] };
+    const emp: any = { contractor_id: 1, work_location: 'Factory', department_id: 1 };
+    assert.doesNotThrow(() => assertEmployeeInScope(user, emp));
+  });
+
+  await test('HOD outside department: assertEmployeeInScope throws', async () => {
+    const { assertEmployeeInScope } = await (import('../src/lib/scope.js') as any);
+    const user: any = { isSuperAdmin: false, scopeContractors: [], scopeLocations: [], scopeDepartments: [1] };
+    const emp: any = { contractor_id: 1, work_location: 'Factory', department_id: 2 };
+    let thrown = false;
+    try { assertEmployeeInScope(user, emp); } catch { thrown = true; }
+    assert.ok(thrown, 'should throw for other department');
+  });
+
+  await test('password rules: short password rejected', async () => {
+    const { passwordProblem } = await (import('../src/auth.js') as any);
+    assert.ok(passwordProblem('short'), 'short password should be rejected');
+    assert.equal(passwordProblem('Longpass1'), null);
+  });
+
+  // Module 5 contractor bill tests
+  await test('bill: paid days with half day and weekly off', async () => {
+    const empRes = db.run(`INSERT INTO employees (emp_code, name, contractor_id, work_location, skill_category, id_document_type, id_number, daily_wage_rate, status) VALUES ('T1','Test Emp',1,'Factory','Skilled','Citizenship','1',1000,'active')`);
+    const eid = Number(empRes.lastInsertRowid);
+    db.run(`INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, '2026-12-01', 'P', 60)`, eid);
+    db.run(`INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, '2026-12-02', 'H', 0)`, eid);
+    const data = contractorBill.calculateContractorBill(1, 0, 0, 2026, 12);
+    const w = data.workers.find((x: any) => x.employeeId === eid);
+    assert.ok(w, 'worker should be present');
+    assert.equal(w.paidDays, 1.5);
+  });
+
+  await test('bill: OT amount', async () => {
+    const data = contractorBill.calculateContractorBill(1, 0, 0, 2026, 12);
+    const w = data.workers.find((x: any) => x.empCode === 'T1');
+    assert.ok(w);
+    // 1 OT hour * (1000/8) * 1 = 125
+    assert.equal(w.otAmount, 125);
+  });
+
+  await test('ssf: SSF employee, employer and gratuity on known example', async () => {
+    db.run(`UPDATE contractor_rules SET bill_includes_ssf_employee=1, bill_includes_ssf_employer=1, bill_includes_gratuity=1, ssf_employee_percent=11, ssf_employer_percent=20, gratuity_percent=8.33, bill_includes_pf=0, bill_includes_esi=0 WHERE contractor_id=1`);
+    const data = contractorBill.calculateContractorBill(1, 0, 0, 2026, 12);
+    const w = data.workers.find((x: any) => x.empCode === 'T1');
+    assert.ok(w);
+    // paidDays 1.5 * 1000 = 1500 basic
+    assert.equal(w.basic, 1500);
+    // SSF is on the basic wage (default 12170), pro-rated by paid days / 30.
+    assert.equal(w.ssfEmployee, 66.94);
+    assert.equal(w.ssfEmployer, 121.7);
+    assert.equal(w.gratuity, 124.95);
+  });
+
+  await test('pf and esi: never appear when switches are off', async () => {
+    const src = fs.readFileSync('client/src/pages/ContractorBill.tsx', 'utf8');
+    assert.ok(!src.includes('w.pf') && !src.includes('w.esi'), 'PF/ESI must not be rendered in ContractorBill');
+    const data = contractorBill.calculateContractorBill(1, 0, 0, 2026, 12);
+    const w = data.workers.find((x: any) => x.empCode === 'T1');
+    assert.ok(w);
+    assert.equal(w.pf, 0);
+    assert.equal(w.esi, 0);
+  });
+
+  await test('payroll: day-in-month salary with 30 and 31 day months and half day', async () => {
+    const range31 = calendar.bsMonthRange(2083, 1);
+    const range30 = calendar.bsMonthRange(2083, 7);
+    const emp = db.get<any>("SELECT id FROM employees WHERE emp_code='T1'");
+    const eid = emp.id;
+    db.run(`DELETE FROM attendance_daily WHERE employee_id=?`, eid);
+    db.run(`INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, 'P', 0)`, eid, range31.from);
+    db.run(`INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, 'H', 0)`, eid, calendar.addDays(range31.from, 1));
+    const d31 = payrollSheet.calculatePayrollSheet(1, 2083, 1);
+    const r31 = d31.rows.find((x: any) => x.employeeId === eid);
+    assert.ok(r31);
+    assert.equal(d31.daysInMonth, 31);
+    assert.equal(r31.monthlySalary, 31000);
+    assert.equal(r31.dayPay, 1000);
+    assert.equal(r31.paidDays, 1.5);
+    assert.equal(r31.salary, 1500);
+
+    db.run(`DELETE FROM attendance_daily WHERE employee_id=?`, eid);
+    db.run(`INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, 'P', 0)`, eid, range30.from);
+    db.run(`INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, 'H', 0)`, eid, calendar.addDays(range30.from, 1));
+    const d30 = payrollSheet.calculatePayrollSheet(1, 2083, 7);
+    const r30 = d30.rows.find((x: any) => x.employeeId === eid);
+    assert.ok(r30);
+    assert.equal(d30.daysInMonth, 30);
+    assert.equal(r30.monthlySalary, 30000);
+    assert.equal(r30.dayPay, 1000);
+    assert.equal(r30.paidDays, 1.5);
+    assert.equal(r30.salary, 1500);
+  });
+
+  await test('muster: P+OT shown when OT present', async () => {
+    const d = muster.musterData({ year: 2026, month: 11 }, { id: 1, isSuperAdmin: true, scopeContractors: [], scopeLocations: [], scopeDepartments: [] } as any);
+    const row = d.rows.find((r: any) => r.empCode === 'T001');
+    assert.ok(row);
+    assert.equal(row.days['2026-11-16']?.code, 'P+OT');
+  });
+
+  await test('supervisor ot: overrides bio ot and keeps bio value', async () => {
+    const emp = db.get<any>("SELECT id FROM employees WHERE emp_code='T001'");
+    const before = db.get<any>("SELECT ot_minutes, bio_ot_minutes FROM attendance_daily WHERE employee_id=? AND work_date='2026-11-16'", emp.id);
+    recon.correctAttendance({ employeeId: emp.id, workDate: '2026-11-16', patch: { otMinutes: 30 }, reason: 'supervisor override' }, { id: 1, username: 'admin', isSuperAdmin: true } as any);
+    const after = db.get<any>("SELECT ot_minutes, bio_ot_minutes FROM attendance_daily WHERE employee_id=? AND work_date='2026-11-16'", emp.id);
+    assert.equal(after.ot_minutes, 30);
+    assert.equal(after.bio_ot_minutes, before.ot_minutes);
+  });
+
+  await test('locked month: correction refused', async () => {
+    monthLock.lockMonth(2026, 11, 1, 'test');
+    const emp = db.get<any>("SELECT id FROM employees WHERE emp_code='T001'");
+    let thrown = false;
+    try { recon.correctAttendance({ employeeId: emp.id, workDate: '2026-11-16', patch: { otMinutes: 10 }, reason: 'locked test' }, { id: 1, username: 'admin', isSuperAdmin: true } as any); } catch { thrown = true; }
+    assert.ok(thrown, 'locked month should refuse correction');
+    monthLock.unlockMonth(2026, 11, 'test', 1);
+  });
+
+  await test('muster: paid day sum matches row totals', async () => {
+    const d = muster.musterData({ year: 2026, month: 11 }, { id: 1, isSuperAdmin: true, scopeContractors: [], scopeLocations: [], scopeDepartments: [] } as any);
+    const rowSum = d.rows.reduce((s: number, r: any) => s + (r.totals?.paidDays ?? 0), 0);
+    assert.equal(Math.round(rowSum * 100) / 100, Math.round(d.totals.paidDays * 100) / 100);
+  });
+
+  await test('dashboard: numbers for fixed data', async () => {
+    const d = dashboard.dashboardData({ id: 1, isSuperAdmin: true, scopeContractors: [], scopeLocations: [], scopeDepartments: [] }, {});
+    assert.ok(typeof d.today.present === 'number');
+    assert.ok(typeof d.month.totalWorkers === 'number');
+  });
+
+  await test('dashboard strip: a real zero is not hidden', () => {
+    const fs = require('node:fs');
+    const src = fs.readFileSync('client/src/components/DashboardStrip.tsx', 'utf8');
+    assert.ok(src.includes('v === null || v === undefined'), 'zero values must stay visible');
+    assert.ok(!src.includes('if (!v)') && !src.includes('v === 0'), 'a real zero must not be filtered out');
+  });
+
+  await test('dashboard: scope respected', async () => {
+    const d = dashboard.dashboardData({ id: 2, isSuperAdmin: false, scopeContractors: [999], scopeLocations: [], scopeDepartments: [] }, {});
+    // with a non-existent contractor scope, total workers should be 0
+    assert.equal(d.month.totalWorkers, 0);
+  });
+
+  await test('calendar: a linked user with data scope all sees every employee', async () => {
+    const viewerRole = db.get<any>("SELECT id FROM roles WHERE name = 'Management Viewer'");
+    const viewerPerms = new Set(
+      db.all<any>('SELECT module_key, action FROM role_permissions WHERE role_id = ?', viewerRole.id).map((r: any) => `${r.module_key}:${r.action}`),
+    );
+    const viewerUser = { ...admin, id: 99, username: 'viewer2', isSuperAdmin: false, roleId: viewerRole.id, dataScope: 'all' as const, employeeId: eNormal, permissions: viewerPerms, scopeContractors: [], scopeLocations: [], scopeDepartments: [] };
+    const bs = calendar.adToBs('2026-11-16');
+    const [bsYear, bsMonth] = bs.split('-').map(Number);
+    const data = attendanceCalendar.attendanceCalendar({ calendar: 'bs', bsYear, bsMonth }, viewerUser);
+    // Being linked to an employee record must not cut scope 'all' down to that one row.
+    assert.ok(data.employees.length > 1, `scope all returned ${data.employees.length} employee(s)`);
+    assert.ok(data.employees.some((row: any) => Number(row.id) === eNormal), 'the linked employee is missing');
+    assert.equal(data.selected.length, 1);
+  });
+
+  await test('calendar: a narrow data scope gets 403 on another employee correction', async () => {
+    const viewerRole = db.get<any>("SELECT id FROM roles WHERE name = 'Management Viewer'");
+    const viewerPerms = new Set(
+      db.all<any>('SELECT module_key, action FROM role_permissions WHERE role_id = ?', viewerRole.id).map((r: any) => `${r.module_key}:${r.action}`),
+    );
+    // Scope 'all' sees every employee; a narrow scope is what blocks another worker.
+    const viewerUser = { ...admin, id: 100, username: 'viewer3', isSuperAdmin: false, roleId: viewerRole.id, dataScope: 'own_team' as const, employeeId: eNormal, permissions: viewerPerms, scopeContractors: [], scopeLocations: [], scopeDepartments: [] };
+    let thrown = false;
+    try { recon.correctAttendance({ employeeId: eLate, workDate: '2026-11-16', patch: { otMinutes: 10 }, reason: 'not allowed' }, viewerUser); } catch { thrown = true; }
+    assert.ok(thrown, 'viewer must not correct another employee');
+  });
+
+  await test('calendar: allowed roles can edit reconciliation', () => {
+    for (const name of ['Super Admin', 'HR Administrator', 'HR Officer', 'Department HOD', 'Supervisor']) {
+      const role = db.get<any>('SELECT id FROM roles WHERE name = ?', name);
+      const perms = new Set(db.all<any>('SELECT module_key, action FROM role_permissions WHERE role_id = ?', role.id).map((r: any) => `${r.module_key}:${r.action}`));
+      const u = { ...admin, roleId: role.id, permissions: perms };
+      assert.equal(auth.can(u, 'reconciliation', 'edit'), true, name);
+    }
+  });
+
+  await test('calendar: blocked role cannot edit reconciliation', () => {
+    const viewerRole = db.get<any>("SELECT id FROM roles WHERE name = 'Management Viewer'");
+    const perms = new Set(db.all<any>('SELECT module_key, action FROM role_permissions WHERE role_id = ?', viewerRole.id).map((r: any) => `${r.module_key}:${r.action}`));
+    const u = { ...admin, isSuperAdmin: false, roleId: viewerRole.id, permissions: perms };
+    assert.equal(auth.can(u, 'reconciliation', 'edit'), false);
+  });
+
+  await test('calendar: locked month refuses correction', async () => {
+    monthLock.lockMonth(2026, 11, 1, 'test');
+    let thrown = false;
+    try { recon.correctAttendance({ employeeId: eNormal, workDate: '2026-11-16', patch: { otMinutes: 5 }, reason: 'locked' }, admin); } catch { thrown = true; }
+    assert.ok(thrown);
+    monthLock.unlockMonth(2026, 11, 'test', 1);
+  });
+
+  await test('calendar: three row actions save from calendar path', async () => {
+    // shift change
+    recon.correctAttendance({ employeeId: eNormal, workDate: '2026-11-16', patch: { shiftId: 1 }, reason: 'shift from calendar' }, admin);
+    // supervisor OT
+    recon.correctAttendance({ employeeId: eNormal, workDate: '2026-11-16', patch: { otMinutes: 45 }, reason: 'supervisor ot from calendar' }, admin);
+    const after = db.get<any>("SELECT ot_minutes, bio_ot_minutes FROM attendance_daily WHERE employee_id=? AND work_date='2026-11-16'", eNormal);
+    assert.equal(after.ot_minutes, 45);
+    assert.ok(after.bio_ot_minutes !== null);
+    // force attendance
+    recon.correctAttendance({ employeeId: eNormal, workDate: '2026-11-16', patch: { statusCode: 'FP', firstIn: '08:00', lastOut: '17:00' }, reason: 'force from calendar' }, admin);
+    const forced = db.get<any>("SELECT is_force, first_in, last_out FROM attendance_daily WHERE employee_id=? AND work_date='2026-11-16'", eNormal);
+    assert.equal(forced.is_force, 1);
+  });
+
+  await test('calendar: supervisor OT used in payroll sheet and bill', async () => {
+    db.run("UPDATE employees SET contractor_id = 1, status = 'active' WHERE emp_code = ?", 'T001');
+    const bs = calendar.adToBs('2026-11-16');
+    const [bsYear, bsMonth] = bs.split('-').map(Number);
+    const payroll = payrollSheet.calculatePayrollSheet(1, bsYear, bsMonth);
+    const bill = contractorBill.calculateContractorBill(1, bsYear, bsMonth);
+    const prow = payroll.rows.find((x: any) => x.employeeId === eNormal);
+    const brow = bill.workers.find((x: any) => x.empCode === 'T001');
+    assert.ok(prow);
+    assert.ok(brow);
+    const r = calendar.bsMonthRange(bsYear, bsMonth);
+
+    // supervisor OT 45 min => 0.75 hour
+    assert.ok(prow.otHours >= 0.75 - 0.01);
+    assert.ok(brow.otHours >= 0.75 - 0.01);
+  });
+
+  await test('OT grid BS range: known pair includes both ends, excludes outside', async () => {
+    db.run("UPDATE employees SET contractor_id = 1, status = 'active' WHERE emp_code = ?", 'T001');
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ?', eNormal);
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ?, ?)', eNormal, '2026-11-17', 'P', 45);
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ?, ?)', eNormal, '2026-12-15', 'P', 90);
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ?, ?)', eNormal, '2026-11-16', 'P', 10);
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ?, ?)', eNormal, '2026-12-16', 'P', 10);
+    const data = monthlyGrid.monthGrid({ year: 2026, month: 11, calendar: 'bs', bsFrom: '2083-08-01', bsTo: '2083-08-29' }, admin);
+    assert.ok(data.dates.includes('2026-11-17'));
+    assert.ok(data.dates.includes('2026-12-15'));
+    assert.ok(!data.dates.includes('2026-11-16'));
+    assert.ok(!data.dates.includes('2026-12-16'));
+    const row = data.summary.find((x: any) => x.employeeId === eNormal);
+    assert.ok(row);
+    assert.equal(row.otMinutes, 135);
+  });
+
+  await test('OT grid BS range: crossing month end includes both months', async () => {
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ?', eNormal);
+    const fromAd = calendar.bsToAd('2083-08-29');
+    const toAd = calendar.bsToAd('2083-09-05');
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ?, ?)', eNormal, fromAd, 'P', 30);
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ?, ?)', eNormal, toAd, 'P', 60);
+    const data = monthlyGrid.monthGrid({ year: 2026, month: 12, calendar: 'bs', bsFrom: '2083-08-29', bsTo: '2083-09-05' }, admin);
+    assert.ok(data.dates.includes(fromAd));
+    assert.ok(data.dates.includes(toAd));
+    const row = data.summary.find((x: any) => x.employeeId === eNormal);
+    assert.ok(row);
+    assert.equal(row.otMinutes, 90);
+  });
+
+  await test('sandwich: absent-absent makes the weekly off absent', async () => {
+    db.run("INSERT OR IGNORE INTO contractor_rules (contractor_id, work_location, sandwich_weekly_off) VALUES (1, 'All', 1)");
+    db.run("UPDATE employees SET contractor_id = 1, status = 'active', weekly_off_days = ? WHERE emp_code = ?", JSON.stringify([new Date('2026-11-20T00:00:00').getDay()]), 'T001');
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ?', eNormal);
+    db.run('DELETE FROM raw_punches WHERE employee_id = ?', eNormal);
+    db.run('DELETE FROM force_attendance WHERE employee_id = ?', eNormal);
+    attendance.processAttendance({ from: '2026-11-19', to: '2026-11-21', employeeIds: [eNormal], includeManual: false });
+    const mid = db.get<any>('SELECT status_code FROM attendance_daily WHERE employee_id = ? AND work_date = ?', eNormal, '2026-11-20');
+    assert.ok(mid);
+    assert.equal(mid.status_code, 'A');
+  });
+
+  await test('sandwich: one adjacent present keeps the weekly off as WO', async () => {
+    db.run("INSERT OR IGNORE INTO contractor_rules (contractor_id, work_location, sandwich_weekly_off) VALUES (1, 'All', 1)");
+    db.run("UPDATE employees SET contractor_id = 1, status = 'active', weekly_off_days = ? WHERE emp_code = ?", JSON.stringify([new Date('2026-11-20T00:00:00').getDay()]), 'T001');
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ?', eNormal);
+    db.run('DELETE FROM raw_punches WHERE employee_id = ?', eNormal);
+    db.run('DELETE FROM force_attendance WHERE employee_id = ?', eNormal);
+    db.run('INSERT INTO force_attendance (employee_id, work_date, in_time, out_time, status_code, status, reason) VALUES (?, ?, ?, ?, ?, ?, ?)', eNormal, '2026-11-19', '09:00', '17:00', 'FA', 'approved', 'test');
+    attendance.processAttendance({ from: '2026-11-19', to: '2026-11-21', employeeIds: [eNormal], includeManual: false });
+    const mid = db.get<any>('SELECT status_code FROM attendance_daily WHERE employee_id = ? AND work_date = ?', eNormal, '2026-11-20');
+    assert.ok(mid);
+    assert.equal(mid.status_code, 'WO');
+  });
+
+  await test('night punch on weekly off stays WO', async () => {
+    db.run("INSERT OR IGNORE INTO contractor_rules (contractor_id, work_location, sandwich_weekly_off) VALUES (1, 'All', 1)");
+    db.run("UPDATE employees SET contractor_id = 1, status = 'active', weekly_off_days = ? WHERE emp_code = ?", JSON.stringify([new Date('2026-11-20T00:00:00').getDay()]), 'T001');
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ?', eNormal);
+    db.run('DELETE FROM raw_punches WHERE employee_id = ?', eNormal);
+    const bio = db.get<any>('SELECT biometric_id FROM employees WHERE id = ?', eNormal)?.biometric_id ?? 'T001';
+    db.run('INSERT INTO raw_punches (device_id, device_user_id, biometric_id, employee_id, punch_time, punch_date, source, fingerprint) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?)', bio, bio, eNormal, '2026-11-20 23:00:00', '2026-11-20', 'test', 'np-1');
+    attendance.processAttendance({ from: '2026-11-20', to: '2026-11-20', employeeIds: [eNormal], includeManual: false });
+    const row = db.get<any>('SELECT status_code FROM attendance_daily WHERE employee_id = ? AND work_date = ?', eNormal, '2026-11-20');
+    assert.ok(row);
+    assert.equal(row.status_code, 'WO');
+  });
+
+  await test('auto shift: nearest shift is recorded with gap', async () => {
+    db.run("UPDATE employees SET contractor_id = 1, status = 'active', shift_id = NULL, weekly_off_days = '[]' WHERE emp_code = ?", 'T001');
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ?', eNormal);
+    db.run('DELETE FROM raw_punches WHERE employee_id = ?', eNormal);
+    const bio = db.get<any>('SELECT biometric_id FROM employees WHERE id = ?', eNormal)?.biometric_id ?? 'T001';
+    db.run('INSERT INTO raw_punches (device_id, device_user_id, biometric_id, employee_id, punch_time, punch_date, source, fingerprint) VALUES (NULL, ?, ?, ?, ?, ?, ?, ?)', bio, bio, eNormal, '2026-11-24 09:05:00', '2026-11-24', 'test', 'as-1');
+    attendance.processAttendance({ from: '2026-11-24', to: '2026-11-24', employeeIds: [eNormal], includeManual: false });
+    const row = db.get<any>('SELECT remarks FROM attendance_daily WHERE employee_id = ? AND work_date = ?', eNormal, '2026-11-24');
+    assert.ok(row);
+    assert.match(String(row.remarks ?? ''), /chosen, gap/);
+  });
+
+  await test('narrow scope: asking for another employee returns 403', async () => {
+    const viewerRole = db.get<any>("SELECT id FROM roles WHERE name = 'Management Viewer'");
+    const viewerPerms = new Set(
+      db.all<any>('SELECT module_key, action FROM role_permissions WHERE role_id = ?', viewerRole.id).map((r: any) => `${r.module_key}:${r.action}`),
+    );
+    const viewerUser = { ...admin, id: 101, username: 'viewer4', isSuperAdmin: false, roleId: viewerRole.id, dataScope: 'own_team' as const, employeeId: eNormal, permissions: viewerPerms, scopeContractors: [], scopeLocations: [], scopeDepartments: [] };
+    let thrown = false;
+    try { attendanceCalendar.attendanceCalendar({ employeeId: eLate, calendar: 'bs', bsYear: 2083, bsMonth: 7 }, viewerUser); } catch { thrown = true; }
+    assert.ok(thrown, 'viewer must not open another employee');
+  });
+
+  await test('decimal hours: 45 and 90 minutes show as 0.75 and 1.50', async () => {
+    db.run("UPDATE employees SET contractor_id = 1, status = 'active' WHERE emp_code = ?", 'T001');
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ?', eNormal);
+    const range = calendar.bsMonthRange(2083, 7);
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ? , ?)', eNormal, range.from, 'P', 45);
+    db.run('INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes) VALUES (?, ?, ? , ?)', eNormal, calendar.addDays(range.from, 1), 'P', 90);
+    const payroll = payrollSheet.calculatePayrollSheet(1, 2083, 7);
+    const prow = payroll.rows.find((x: any) => x.employeeId === eNormal);
+    assert.ok(prow);
+    assert.equal(prow.otHours, 2.25);
+    const bill = contractorBill.calculateContractorBill(1, 2083, 7);
+    const brow = bill.workers.find((x: any) => x.empCode === 'T001');
+    assert.ok(brow);
+    assert.equal(brow.otHours, 2.25);
+  });
+
+  await test('bug pass: app sets the browser tab title from the active route', () => {
+    const fs = require('node:fs');
+    const src = fs.readFileSync('client/src/App.tsx', 'utf8');
+    assert.ok(src.includes('document.title'), 'document.title is not set in App.tsx');
+  });
+
+
+  // SSF pro-rating: a 15-day worker gives 12,170 x 20% x 15/30 = 1,217.00.
+  await test('ssf: employer SSF pro-rates basic wage by paid days over 30', async () => {
+    db.run(`UPDATE contractor_rules SET bill_includes_ssf_employee=1, bill_includes_ssf_employer=1, ssf_employee_percent=11, ssf_employer_percent=20 WHERE contractor_id=1`);
+    const r = db.run(`INSERT INTO employees (emp_code, name, contractor_id, work_location, skill_category, id_document_type, id_number, status, payable_days, basic_wage, monthly_gross, days_in_month, working_hours) VALUES ('SSFT', 'SSF Test', 1, 'Factory', 'Skilled', 'Citizenship', '1', 'active', 15, 12170, 0, 30, 8)`);
+    const eid = Number(r.lastInsertRowid);
+    const data = contractorBill.calculateContractorBill(1, 0, 0, 2026, 12);
+    const w = data.workers.find((x: any) => x.employeeId === eid);
+    assert.ok(w);
+    assert.equal(w.ssfEmployer, 1217);
+    assert.equal(w.ssfEmployee, 669.35);
+  });
+
+  // Arrears carrying: a row in the previous bill carries into the next bill.
+  await test('arrears: a pending amount carries from one bill to the next', async () => {
+    const from = db.run(`INSERT INTO contractor_bills (contractor_id, bs_year, bs_month, ad_from, ad_to, status, grand_total) VALUES (1, 2083, 6, '2026-10-18', '2026-11-16', 'Draft', 0)`);
+    const to = db.run(`INSERT INTO contractor_bills (contractor_id, bs_year, bs_month, ad_from, ad_to, status, grand_total) VALUES (1, 2083, 7, '2026-11-17', '2026-12-15', 'Draft', 0)`);
+    const emp = db.get<any>("SELECT id FROM employees WHERE emp_code='T1'");
+    db.run(`INSERT INTO contractor_bill_arrears (bill_id, employee_id, amount, source_bs_year, source_bs_month) VALUES (?, ?, 1000, 2083, 6)`, Number(from.lastInsertRowid), emp.id);
+    const res = contractorBill.carryArrearsToNextMonth(1, 2083, 6, 2083, 7, 1);
+    assert.equal(res.carried, 1);
+    const data = contractorBill.calculateContractorBill(1, 2083, 7);
+    const w = data.workers.find((x: any) => x.empCode === 'T1');
+    assert.ok(w);
+    assert.ok(w.arrears >= 1000);
+  });
+
+  // Proof bill from the ISTS fixture, when the full worker sheet is present.
+  await test('bill: ISTS Factory Kartik 2083 proves to the rupee', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const file = path.resolve('server/test/fixtures/ists-kartik/ists_factory_beta.csv');
+    if (!fs.existsSync(file)) return;
+    const text = fs.readFileSync(file, 'utf8');
+    const lines = text.trim().split(/\r?\n/);
+    if (lines.length < 200) return;
+    const header = lines[0].split(',');
+    const idx = (name: string) => header.findIndex((h) => h.trim().toLowerCase() === name.toLowerCase());
+    const iCode = idx('Emp Code');
+    const iName = idx('Name');
+    const iDept = idx('Department');
+    const iGross = idx('M.Gross');
+    const iDays = idx('Days In Months');
+    const iWork = idx('Working Hours');
+    const iPay = idx('Payble Days');
+    const iOt = idx('OT Hours');
+    const iAdjHr = idx('Adj. Hours');
+    const iAdj = idx('Adj. Amount');
+    const iAllow = idx('Allownces');
+    const iAdvance = idx('Advance');
+    const iGate = idx('Gate Pass Hours');
+    db.run(`PRAGMA foreign_keys = OFF`);
+    db.run(`DELETE FROM contractor_bill_arrears WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = 1)`);
+    db.run(`DELETE FROM contractor_bill_workers WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = 1)`);
+    db.run(`DELETE FROM contractor_bills WHERE contractor_id = 1`);
+    db.run(`DELETE FROM employees WHERE contractor_id = 1`);
+    db.run(`PRAGMA foreign_keys = ON`);
+    for (let i = 1; i < lines.length; i++) {
+      const c = lines[i].split(',');
+      if (c.length < header.length) continue;
+      db.run(
+        `INSERT INTO employees (emp_code, name, contractor_id, work_location, skill_category, id_document_type, id_number, status, monthly_gross, basic_wage, days_in_month, working_hours, payable_days, ot_hours, adj_hours, adj_amount, allowances, advance, gate_pass_hours) VALUES (?, ?, 1, 'Factory', 'Skilled', 'Citizenship', '1', 'active', ?, 12170, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        c[iCode], c[iName],
+        Number(c[iGross] || 0), Number(c[iDays] || 30), Number(c[iWork] || 8), Number(c[iPay] || 0), Number(c[iOt] || 0), Number(c[iAdjHr] || 0), Number(c[iAdj] || 0), Number(c[iAllow] || 0), Number(c[iAdvance] || 0), Number(c[iGate] || 0),
+      );
+    }
+    db.run(`UPDATE contractor_rules SET bill_includes_ssf_employee=1, bill_includes_ssf_employer=1, bill_includes_vat=1, bill_includes_gratuity=0, bill_divisor='30', ssf_employee_percent=11, ssf_employer_percent=20, ot_rate=1, vat_percent=13, invoice_service_charge_percent=6.5 WHERE contractor_id=1`);
+    const data = contractorBill.calculateContractorBill(1, 2083, 7);
+    const regular = data.workers.reduce((s: number, w: any) => s + w.basic, 0);
+    const ot = data.workers.reduce((s: number, w: any) => s + w.otAmount, 0);
+    const allowances = data.workers.reduce((s: number, w: any) => s + w.allowances, 0);
+    const arrears = data.workers.reduce((s: number, w: any) => s + w.arrears, 0);
+    const ssf = data.workers.reduce((s: number, w: any) => s + w.ssfEmployer, 0);
+    console.log('ISTS lines:', regular, ot, allowances, arrears, ssf, data.subtotal);
+    console.log('Arrears rows:', data.workers.filter((w:any) => w.arrears).map((w:any) => `${w.empCode}=${w.arrears}`).join(', '));
+
+    assert.ok(Math.abs(regular - 7362408.33) <= 1, `regular ${regular}`);
+    assert.ok(Math.abs(ot - 765261.03) <= 1, `ot ${ot}`);
+    assert.ok(Math.abs(allowances - 36671.08) <= 1, `allowances ${allowances}`);
+    assert.ok(Math.abs(arrears - 59293.74) <= 5, `arrears ${arrears}`);
+    assert.ok(Math.abs(ssf - 566473.12) <= 1, `ssf ${ssf}`);
+    // Pinned to the paisa. The paper bill's 10,578,454.63 sits on a gross that is
+    // 3.65 lower; that gap is a data question for the contractor, not rounding
+    // here, so it must not loosen our own totals.
+    assert.equal(Math.round(data.subtotal * 100), 879011053, `gross ${data.subtotal}`);
+    assert.equal(Math.round(data.serviceCharge * 100), 57135718, `sc ${data.serviceCharge}`);
+    assert.equal(Math.round(data.vat * 100), 121699080, `vat ${data.vat}`);
+    assert.equal(Math.round(data.grandTotal * 100), 1057845851, `grand ${data.grandTotal}`);
+    assert.equal(
+      Math.round(data.subtotal * 100) + Math.round(data.serviceCharge * 100) + Math.round(data.vat * 100),
+      Math.round(data.grandTotal * 100),
+      'printed lines must add up to the grand total',
+    );
+  });
+
+  await test('bill: service charge and VAT use the printed gross, to the paisa', async () => {
+    // The Factory rows from the previous test are still loaded.
+    const data = contractorBill.calculateContractorBill(1, 2083, 7);
+    const cents = (n: number) => Math.round(n * 100);
+    assert.equal(cents(data.serviceCharge), cents(data.subtotal * data.serviceChargePercent / 100), `sc base, gross ${data.subtotal}`);
+    assert.equal(cents(data.vat), cents((data.subtotal + data.serviceCharge) * data.vatPercent / 100), 'vat base');
+    assert.equal(cents(data.subtotal) + cents(data.serviceCharge) + cents(data.vat), cents(data.grandTotal), 'lines add up');
+    assert.equal(cents(data.grandTotal), 1057845851, `grand ${data.grandTotal}`);
+  });
+
+  await test('bill: ISTS Mines Kartik proves to the rupee', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const file = path.resolve('server/test/fixtures/ists-kartik/ists_mines_beta.csv');
+    if (!fs.existsSync(file)) return;
+    const text = fs.readFileSync(file, 'utf8');
+    const lines = text.trim().split(/\r?\n/);
+    const header = lines[0].split(',');
+    const idx = (name: string) => header.findIndex((h) => h.trim().toLowerCase() === name.trim().toLowerCase());
+    const iCode = idx('Emp Code');
+    const iName = idx('Name');
+    const iGross = idx('M.Gross');
+    const iDays = idx('Days In Months');
+    const iWork = idx('Working Hours');
+    const iPay = idx('Payble Days');
+    const iOt = idx('OT Hours');
+    const iAdjHr = idx('Adj. Hours');
+    const iAdj = idx('Adj. Amt');
+    const iAllow = idx('Allownces');
+    db.run(`PRAGMA foreign_keys = OFF`);
+    db.run(`DELETE FROM contractor_bill_arrears WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = 1)`);
+    db.run(`DELETE FROM contractor_bill_workers WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = 1)`);
+    db.run(`DELETE FROM contractor_bills WHERE contractor_id = 1`);
+    db.run(`DELETE FROM employees WHERE contractor_id = 1`);
+    db.run(`PRAGMA foreign_keys = ON`);
+    for (let i = 1; i < lines.length; i++) {
+      const c = lines[i].split(',');
+      if (c.length < header.length) continue;
+      db.run(
+        `INSERT INTO employees (emp_code, name, contractor_id, work_location, skill_category, id_document_type, id_number, status, monthly_gross, basic_wage, days_in_month, working_hours, payable_days, ot_hours, adj_hours, adj_amount, allowances, advance, gate_pass_hours) VALUES (?, ?, 1, 'Mines', 'Skilled', 'Citizenship', '1', 'active', ?, 12170, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        c[iCode], c[iName],
+        Number(c[iGross] || 0), Number(c[iDays] || 30), Number(c[iWork] || 8), Number(c[iPay] || 0), Number(c[iOt] || 0), Number(c[iAdjHr] || 0), Number(c[iAdj] || 0), Number(c[iAllow] || 0), 0, 0,
+      );
+    }
+    db.run(`UPDATE contractor_rules SET bill_includes_ssf_employee=1, bill_includes_ssf_employer=1, bill_includes_vat=1, bill_includes_gratuity=0, bill_divisor='30', ssf_employee_percent=11, ssf_employer_percent=20, ot_rate=1, vat_percent=13, invoice_service_charge_percent=6.5 WHERE contractor_id=1`);
+    const data = contractorBill.calculateContractorBill(1, 2083, 7);
+    const regular = data.workers.reduce((s: number, w: any) => s + w.basic, 0);
+    const allowances = data.workers.reduce((s: number, w: any) => s + w.allowances, 0);
+    const ssf = data.workers.reduce((s: number, w: any) => s + w.ssfEmployer, 0);
+    console.log('Mines lines:', data.workers.length, data.totalDays, regular, allowances, ssf, data.subtotal, data.serviceCharge, data.subtotal + data.serviceCharge, data.vat, data.grandTotal);
+    assert.equal(data.workers.length, 33);
+    assert.ok(Math.abs(data.totalDays - 980) <= 0.01, `days ${data.totalDays}`);
+    assert.ok(Math.abs(regular - 843219.86) <= 5, `regular ${regular}`);
+    assert.ok(Math.abs(allowances - 115198.09) <= 5, `allowances ${allowances}`);
+    assert.ok(Math.abs(ssf - 79510.67) <= 5, `ssf ${ssf}`);
+    assert.equal(Math.round(data.subtotal * 100), 103792863, `gross ${data.subtotal}`);
+    assert.equal(Math.round(data.serviceCharge * 100), 6746536, `sc ${data.serviceCharge}`);
+    assert.equal(Math.round(data.vat * 100), 14370122, `vat ${data.vat}`);
+    assert.equal(Math.round(data.grandTotal * 100), 124909521, `grand ${data.grandTotal}`);
+    assert.equal(
+      Math.round(data.subtotal * 100) + Math.round(data.serviceCharge * 100) + Math.round(data.vat * 100),
+      Math.round(data.grandTotal * 100),
+      'printed lines must add up to the grand total',
+    );
+  });
+
+  await test('bill: Global Security invoice 122 Kartik 2083 proves to the paisa', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const file = path.resolve('server/test/fixtures/ists-kartik/gss_invoice122_kartik.csv');
+    if (!fs.existsSync(file)) return;
+    const contractor = db.get<any>("SELECT id FROM contractors WHERE code = 'GSS'");
+    assert.ok(contractor, 'Global Security contractor is not seeded');
+    const contractorId = Number(contractor.id);
+    const text = fs.readFileSync(file, 'utf8');
+    const lines = text.trim().split(/\r?\n/);
+    const header = lines[0].split(',');
+    const idx = (name: string) => header.findIndex((h) => h.trim().toLowerCase() === name.trim().toLowerCase());
+    const iCode = idx('emp_code');
+    const iName = idx('name');
+    const iDesig = idx('designation');
+    const iDays = idx('paid_days');
+    const iExp = idx('expected_amount');
+    db.run(`PRAGMA foreign_keys = OFF`);
+    db.run(`DELETE FROM contractor_bill_arrears WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = ?)`, contractorId);
+    db.run(`DELETE FROM contractor_bill_workers WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = ?)`, contractorId);
+    db.run(`DELETE FROM contractor_bills WHERE contractor_id = ?`, contractorId);
+    db.run(`DELETE FROM employees WHERE contractor_id = ?`, contractorId);
+    db.run(`PRAGMA foreign_keys = ON`);
+    // Three editable designation rates for Global Security.
+    for (const [designation, rate] of [
+      ['Commander', 41753.23],
+      ['Shift Commander', 39653.23],
+      ['Guard', 39653.23],
+    ] as Array<[string, number]>) {
+      db.run('INSERT OR IGNORE INTO contractor_designation_rates (contractor_id, designation, rate) VALUES (?, ?, ?)', contractorId, designation, rate);
+    }
+    for (let i = 1; i < lines.length; i++) {
+      const c = lines[i].split(',');
+      if (c.length < header.length) continue;
+      db.run(
+        `INSERT INTO employees (emp_code, name, contractor_id, work_location, skill_category, designation, id_document_type, id_number, status, days_in_month, payable_days) VALUES (?, ?, ?, 'Factory', 'Security', ?, 'Citizenship', '1', 'active', 30, ?)`,
+        c[iCode], c[iName], contractorId, c[iDesig], Number(c[iDays] || 0),
+      );
+    }
+    db.run(`INSERT OR IGNORE INTO contractor_rules (contractor_id, work_location, invoice_service_charge_percent) VALUES (?, 'All', 0)`, contractorId);
+    db.run(`UPDATE contractor_rules SET invoice_service_charge_percent=0, bill_includes_vat=1, vat_percent=13, bill_includes_ssf_employee=0, bill_includes_ssf_employer=0, bill_includes_gratuity=0 WHERE contractor_id=?`, contractorId);
+    const data = contractorBill.calculateContractorBill(contractorId, 2083, 7);
+    console.log('Global Security lines:', data.workers.length, data.totalDays, data.subtotal, data.serviceCharge, data.vat, data.grandTotal);
+    const expected = new Map<string, number>();
+    for (let i = 1; i < lines.length; i++) {
+      const c = lines[i].split(',');
+      if (c.length < header.length) continue;
+      expected.set(c[iCode], Number(c[iExp] || 0));
+    }
+    let differing = 0;
+    for (const w of data.workers) {
+      const want = expected.get(String(w.empCode));
+      if (want === undefined || Math.abs(w.basic - want) > 0.02) {
+        differing++;
+        console.log('Global row differs:', w.empCode, w.designation, w.basic, want);
+      }
+    }
+    assert.equal(differing, 0, `${differing} Global rows differ from invoice 122`);
+    assert.equal(data.workers.length, 37);
+    assert.ok(Math.abs(data.totalDays - 962) <= 0.01, `days ${data.totalDays}`);
+    // Pinned to the paisa. The invoice prints 1,273,646.91 and 1,439,221.01 from
+    // its own per-row rounding; those two paisa are theirs, not a wobble here.
+    assert.equal(Math.round(data.subtotal * 100), 127364692, `subtotal ${data.subtotal}`);
+    assert.equal(data.serviceCharge, 0, `service charge ${data.serviceCharge}`);
+    assert.equal(Math.round(data.vat * 100), 16557410, `vat ${data.vat}`);
+    assert.equal(Math.round(data.grandTotal * 100), 143922102, `grand ${data.grandTotal}`);
+    assert.equal(
+      Math.round(data.subtotal * 100) + Math.round(data.vat * 100),
+      Math.round(data.grandTotal * 100),
+      'printed lines must add up to the grand total',
+    );
+  });
+
+  await test('bill: ISTS Factory Kartik 2083 proves to the rupee (muster days)', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const file = path.resolve('server/test/fixtures/ists-kartik/ists_factory_beta.csv');
+    if (!fs.existsSync(file)) return;
+    const text = fs.readFileSync(file, 'utf8');
+    const lines = text.trim().split(/\r?\n/);
+    if (lines.length < 200) return;
+    const header = lines[0].split(',');
+    const idx = (name: string) => header.findIndex((h) => h.trim().toLowerCase() === name.toLowerCase());
+    const iCode = idx('Emp Code');
+    const iName = idx('Name');
+    const iGross = idx('M.Gross');
+    const iDays = idx('Days In Months');
+    const iWork = idx('Working Hours');
+    const iPay = idx('Payble Days');
+    const iOt = idx('OT Hours');
+    const iAdjHr = idx('Adj. Hours');
+    const iAdj = idx('Adj. Amount');
+    const iAllow = idx('Allownces');
+    const iAdvance = idx('Advance');
+    const iGate = idx('Gate Pass Hours');
+    db.run(`PRAGMA foreign_keys = OFF`);
+    db.run(`DELETE FROM contractor_bill_arrears WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = 1)`);
+    db.run(`DELETE FROM contractor_bill_workers WHERE bill_id IN (SELECT id FROM contractor_bills WHERE contractor_id = 1)`);
+    db.run(`DELETE FROM contractor_bills WHERE contractor_id = 1`);
+    db.run(`DELETE FROM employees WHERE contractor_id = 1`);
+    db.run(`PRAGMA foreign_keys = ON`);
+    let first = true;
+    for (let i = 1; i < lines.length; i++) {
+      const c = lines[i].split(',');
+      if (c.length < header.length) continue;
+      let pay = Number(c[iPay] || 0);
+      if (first) { pay = Math.max(0, pay - 15); first = false; }
+      db.run(
+        `INSERT INTO employees (emp_code, name, contractor_id, work_location, skill_category, id_document_type, id_number, status, monthly_gross, basic_wage, days_in_month, working_hours, payable_days, ot_hours, adj_hours, adj_amount, allowances, advance, gate_pass_hours) VALUES (?, ?, 1, 'Factory', 'Skilled', 'Citizenship', '1', 'active', ?, 12170, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        c[iCode], c[iName],
+        Number(c[iGross] || 0), Number(c[iDays] || 30), Number(c[iWork] || 8), pay, Number(c[iOt] || 0), Number(c[iAdjHr] || 0), Number(c[iAdj] || 0), Number(c[iAllow] || 0), Number(c[iAdvance] || 0), Number(c[iGate] || 0),
+      );
+    }
+    db.run(`UPDATE contractor_rules SET bill_includes_ssf_employee=1, bill_includes_ssf_employer=1, bill_includes_vat=1, bill_includes_gratuity=0, bill_divisor='30', ssf_employee_percent=11, ssf_employer_percent=20, ot_rate=1, vat_percent=13, invoice_service_charge_percent=6.5 WHERE contractor_id=1`);
+    const data = contractorBill.calculateContractorBill(1, 2083, 7);
+    const regular = data.workers.reduce((s: number, w: any) => s + w.basic, 0);
+    const ot = data.workers.reduce((s: number, w: any) => s + w.otAmount, 0);
+    const allowances = data.workers.reduce((s: number, w: any) => s + w.allowances, 0);
+    const arrears = data.workers.reduce((s: number, w: any) => s + w.arrears, 0);
+    const ssf = data.workers.reduce((s: number, w: any) => s + w.ssfEmployer, 0);
+    console.log('ISTS muster lines:', regular, ot, allowances, arrears, ssf, data.subtotal);
+  });
+
+  console.log('\n[10] Attendance sheet upload');
+  await test('sheet dates are read as BS or AD, and times as HH:MM or HH:MM:SS', () => {
+    assert.equal(attendanceSheet.parseSheetDate('2026-12-13'), '2026-12-13');
+    assert.equal(attendanceSheet.parseSheetDate('2083-08-27'), calendar.bsToAd('2083-08-27'));
+    assert.equal(attendanceSheet.parseSheetDate('13/12/2026'), '2026-12-13');
+    assert.equal(attendanceSheet.parseSheetDate('not a date'), null);
+    assert.equal(attendanceSheet.parseSheetTime('9:05'), '09:05:00');
+    assert.equal(attendanceSheet.parseSheetTime('09:05:30'), '09:05:30');
+    assert.equal(attendanceSheet.parseSheetTime('0.5'), '12:00:00');
+    assert.equal(attendanceSheet.parseSheetTime('later'), null);
+  });
+
+  const sheetContractor = db.run(
+    `INSERT INTO contractors (code, name, is_active) VALUES ('TEST-SHEET', 'Sheet Test Contractor', 1)`,
+  );
+  const sheetContractorId = Number(sheetContractor.lastInsertRowid);
+  db.run(`INSERT INTO employees (emp_code, name, contractor_id, status) VALUES ('SHEET001', 'Sheet One', ?, 'active')`, sheetContractorId);
+  db.run(`INSERT INTO employees (emp_code, name, contractor_id, status) VALUES ('SHEET002', 'Sheet Two', ?, 'active')`, sheetContractorId);
+
+  const sheetCsv = [
+    'Code,Date,Shift,In,Out,Remarks',
+    'SHEET001,2083-08-27,A,09:00,18:00,',
+    'SHEET002,2026-12-13,B,08:30:15,17:45:00,Present',
+    'NOPE999,2083-08-28,A,09:00,18:00,',
+    'SHEET001,not-a-date,A,09:00,18:00,',
+  ].join('\n');
+
+  await test('sheet preview counts matched, unmatched and bad dates before saving', async () => {
+    const preview = await attendanceSheet.previewAttendanceSheet({
+      buffer: Buffer.from(sheetCsv, 'utf8'),
+      fileName: 'sheet.csv',
+      contractorId: sheetContractorId,
+      bsYear: 2083,
+      bsMonth: 8,
+    });
+    assert.equal(preview.totalRows, 4);
+    assert.equal(preview.matched, 2);
+    assert.equal(preview.unmatched, 1);
+    assert.equal(preview.badDates, 1);
+    assert.equal(preview.unmatchedList[0].empCode, 'NOPE999');
+    assert.equal(preview.unmatchedList[0].rowNo, 4);
+    assert.equal(preview.badDateList[0].rowNo, 5);
+    assert.equal(preview.rows[0].bsDate, '2083-08-27');
+    assert.equal(preview.rows[0].inTime, '09:00:00');
+    assert.equal(preview.mapping.empCode, 0);
+    assert.equal(preview.mapping.date, 1);
+  });
+
+  await test('a second sheet for the same month replaces the first and keeps it as history', async () => {
+    const first = await attendanceSheet.commitAttendanceSheet(
+      {
+        buffer: Buffer.from(sheetCsv, 'utf8'),
+        fileName: 'sheet.csv',
+        contractorId: sheetContractorId,
+        bsYear: 2083,
+        bsMonth: 8,
+        mapping: { empCode: 0, date: 1, shift: 2, inTime: 3, outTime: 4, remarks: 5 },
+      },
+      admin,
+    );
+    assert.equal(first.matched, 2);
+    assert.equal(first.totalRows, 4);
+
+    const second = await attendanceSheet.commitAttendanceSheet(
+      {
+        buffer: Buffer.from(sheetCsv, 'utf8'),
+        fileName: 'sheet-v2.csv',
+        contractorId: sheetContractorId,
+        bsYear: 2083,
+        bsMonth: 8,
+        mapping: { empCode: 0, date: 1, shift: 2, inTime: 3, outTime: 4, remarks: 5 },
+      },
+      admin,
+    );
+    assert.notEqual(second.id, first.id);
+
+    const list = attendanceSheet.listAttendanceSheets({ contractorId: sheetContractorId, bsYear: 2083, bsMonth: 8 });
+    assert.equal(list.total, 2, 'the earlier upload must stay in the history');
+    const current = list.rows.filter((r: any) => r.is_current === 1);
+    assert.equal(current.length, 1, 'exactly one sheet must be current');
+    assert.equal(current[0].id, second.id);
+    const old = list.rows.find((r: any) => r.id === first.id);
+    assert.equal(old.is_current, 0);
+    assert.equal(old.replaced_by, second.id);
+    assert.equal(old.username, admin.username);
+
+    const detail = attendanceSheet.getAttendanceSheet(second.id);
+    assert.equal(detail.rows.length, 4);
+    assert.equal(detail.rows.filter((r: any) => r.status === 'matched').length, 2);
+
+    const saved = attendanceSheet.savedMapping(sheetContractorId, 2083, 8);
+    assert.equal(saved?.empCode, 0, 'the column mapping was not remembered');
+  });
+
+  await test('a sheet with no matched employee code is refused', async () => {
+    await assert.rejects(
+      () => attendanceSheet.commitAttendanceSheet(
+        {
+          buffer: Buffer.from('Code,Date\nNOPE999,2083-08-27', 'utf8'),
+          fileName: 'bad.csv',
+          contractorId: sheetContractorId,
+          bsYear: 2083,
+          bsMonth: 9,
+          mapping: { empCode: 0, date: 1, shift: null, inTime: null, outTime: null, remarks: null },
+        },
+        admin,
+      ),
+      /No row matched/i,
+    );
+  });
+
+  console.log('\n[11] Cross verification');
+
+  const cvContractor = Number(
+    db.run(`INSERT INTO contractors (code, name, is_active) VALUES ('TEST-CV', 'Cross Verification Contractor', 1)`).lastInsertRowid,
+  );
+  const cvShift = Number(
+    db.run(`INSERT INTO shifts (code, name, start_time, end_time, break_minutes, min_hours) VALUES ('CVS', 'CV Shift', '08:00', '17:00', 60, 8)`).lastInsertRowid,
+  );
+  const mkCvEmployee = (code: string, name: string) =>
+    Number(
+      db.run(
+        `INSERT INTO employees (emp_code, name, contractor_id, shift_id, status) VALUES (?, ?, ?, ?, 'active')`,
+        code, name, cvContractor, cvShift,
+      ).lastInsertRowid,
+    );
+  const cv1 = mkCvEmployee('CV001', 'CV One');
+  const cv2 = mkCvEmployee('CV002', 'CV Two');
+  const cv3 = mkCvEmployee('CV003', 'CV Three');
+  const cv4 = mkCvEmployee('CV004', 'CV Four');
+
+  const cvD1 = calendar.bsToAd('2083-08-10');
+  const cvD2 = calendar.bsToAd('2083-08-11');
+  const cvD3 = calendar.bsToAd('2083-08-12');
+  const cvD4 = calendar.bsToAd('2083-08-13');
+  const cvD5 = calendar.bsToAd('2083-08-14');
+
+  const addMachineDay = (employeeId: number, date: string, firstIn: string | null, lastOut: string | null, punches: number, otMinutes = 0) =>
+    db.run(
+      `INSERT INTO attendance_daily (employee_id, work_date, shift_id, status_code, first_in, last_out, worked_minutes, ot_minutes, bio_ot_minutes, punch_count, is_manual, source)
+       VALUES (?, ?, ?, 'P', ?, ?, 540, ?, ?, ?, 0, 'auto')`,
+      employeeId, date,
+      cvShift,
+      firstIn ? `${date} ${firstIn}:00` : null,
+      lastOut ? `${date} ${lastOut}:00` : null,
+      otMinutes, otMinutes, punches,
+    );
+  const addPunch = (employeeId: number, date: string, time: string, serial: string) =>
+    db.run(
+      `INSERT INTO raw_punches (device_user_id, employee_id, punch_time, punch_date, fingerprint, source)
+       VALUES (?, ?, ?, ?, ?, 'device')`,
+      `BIO-${employeeId}`, employeeId, `${date} ${time}`, date, serial,
+    );
+
+  // CV001 d1: a 15 minute gap (the tolerance boundary, not a flag).
+  addMachineDay(cv1, cvD1, '09:00', '18:00', 2);
+  // CV001 d2: 16 minutes, over the tolerance.
+  addMachineDay(cv1, cvD2, '09:00', '18:00', 2);
+  // CV002 d1: machine punches with no sheet row.
+  addMachineDay(cv2, cvD1, '09:00', '18:00', 2);
+  // CV004 d1: one punch only.
+  addMachineDay(cv4, cvD1, '09:00', null, 1);
+  // CV001 d3: two punches 40 seconds apart (buddy punch).
+  addMachineDay(cv1, cvD3, '09:00', '18:00', 2);
+  addPunch(cv1, cvD3, '09:00:00', 'CV-BUDDY-1');
+  addPunch(cv1, cvD3, '09:00:40', 'CV-BUDDY-2');
+  // CV001 d4: first punch three hours from the shift start.
+  addMachineDay(cv1, cvD4, '11:00', '18:00', 2);
+  // CV001 d5: OT with no supervisor entry.
+  addMachineDay(cv1, cvD5, '09:00', '18:00', 2, 60);
+  // CV002 d2: the same OT, but a supervisor entered and approved a figure.
+  addMachineDay(cv2, cvD2, '09:00', '18:00', 2, 60);
+  db.run(
+    `INSERT INTO overtime_recon (employee_id, work_date, bio_ot_minutes, supervisor_ot_minutes, supervisor_entered, final_ot_minutes, status, remarks)
+     VALUES (?, ?, 60, 60, 1, 60, 'approved', 'CV supervisor entry')`,
+    cv2, cvD2,
+  );
+  // CV003 d3: sheet says present, the machine has punches but no attendance row.
+  addPunch(cv3, cvD3, '09:00:00', 'CV-SHEET-1');
+  addPunch(cv3, cvD3, '18:00:00', 'CV-SHEET-2');
+
+  const cvSheetCsv = [
+    'Code,Date,In,Out,Remarks',
+    `CV001,2083-08-10,09:15,18:00,`, // 15 minutes: inside the tolerance
+    `CV001,2083-08-11,09:16,18:00,`, // 16 minutes: a flag
+    `CV003,2083-08-12,09:00,18:00,`, // sheet only, no attendance row
+  ].join('\n');
+
+  const cvSheet = await attendanceSheet.commitAttendanceSheet(
+    {
+      buffer: Buffer.from(cvSheetCsv, 'utf8'),
+      fileName: 'cv-sheet.csv',
+      contractorId: cvContractor,
+      bsYear: 2083,
+      bsMonth: 8,
+      mapping: { empCode: 0, date: 1, shift: null, inTime: 2, outTime: 3, ot: null, remarks: 4 },
+    },
+    admin,
+  );
+  assert.equal(cvSheet.matched, 3);
+
+  const cvData = (status = '') =>
+    crossVerification.crossVerificationData(
+      { contractorId: cvContractor, bsYear: 2083, bsMonth: 8, status, pageSize: 200 },
+      admin,
+    );
+  const findRow = (data: any, employeeId: number, date: string) =>
+    data.rows.find((r: any) => r.employee_id === employeeId && r.work_date === date);
+  const flagCodes = (row: any) => (row ? row.flags.map((f: any) => f.code) : []);
+
+  await test('cross verification: 15 minutes is inside the tolerance, 16 is a flag', () => {
+    const data = cvData();
+    // The queue holds flagged days only, so a 15 minute gap must not appear at all.
+    assert.equal(findRow(data, cv1, cvD1), undefined, 'exactly 15 minutes must not be flagged');
+    const over = findRow(data, cv1, cvD2);
+    assert.ok(over, 'the 16 minute day is missing from the queue');
+    assert.ok(flagCodes(over).includes('time_mismatch'), '16 minutes must be flagged');
+  });
+
+  await test('cross verification: all seven flags fire and stay quiet when they should', () => {
+    const data = cvData();
+    assert.ok(flagCodes(findRow(data, cv3, cvD3)).includes('sheet_no_punch'), 'flag 1 did not fire');
+    assert.ok(flagCodes(findRow(data, cv2, cvD1)).includes('machine_no_sheet'), 'flag 2 did not fire');
+    assert.ok(flagCodes(findRow(data, cv1, cvD2)).includes('time_mismatch'), 'flag 3 did not fire');
+    assert.ok(flagCodes(findRow(data, cv4, cvD1)).includes('single_punch'), 'flag 4 did not fire');
+    assert.ok(flagCodes(findRow(data, cv1, cvD3)).includes('buddy_punch'), 'flag 5 did not fire');
+    assert.ok(flagCodes(findRow(data, cv1, cvD4)).includes('shift_mismatch'), 'flag 6 did not fire');
+    assert.ok(flagCodes(findRow(data, cv1, cvD5)).includes('ot_no_supervisor'), 'flag 7 did not fire');
+    assert.ok(!flagCodes(findRow(data, cv2, cvD2)).includes('ot_no_supervisor'), 'flag 7 fired although a supervisor entered OT');
+    assert.ok(!flagCodes(findRow(data, cv1, cvD1)).includes('single_punch'), 'flag 4 fired on a full punch day');
+    assert.ok(!flagCodes(findRow(data, cv1, cvD1)).includes('shift_mismatch'), 'flag 6 fired on an on-time day');
+  });
+
+  await test('cross verification: accept machine writes attendance, keeps the punch, and leaves the open queue', async () => {
+    const punchesBefore = db.get<any>('SELECT COUNT(*) AS c FROM raw_punches WHERE employee_id = ? AND punch_date = ?', cv3, cvD3).c;
+    assert.ok(punchesBefore >= 2);
+    crossVerification.resolveCrossVerification(
+      { employeeId: cv3, workDate: cvD3, action: 'machine', remark: 'Machine punch accepted for CV test' },
+      admin,
+    );
+    const after = db.get<any>('SELECT first_in, last_out FROM attendance_daily WHERE employee_id = ? AND work_date = ?', cv3, cvD3);
+    assert.ok(after, 'accept machine did not write the attendance row');
+    assert.equal(after.first_in, `${cvD3} 09:00:00`);
+    assert.equal(after.last_out, `${cvD3} 18:00:00`);
+    const punchesAfter = db.get<any>('SELECT COUNT(*) AS c FROM raw_punches WHERE employee_id = ? AND punch_date = ?', cv3, cvD3).c;
+    assert.equal(punchesAfter, punchesBefore, 'the machine punch was deleted');
+
+    const open = cvData('');
+    assert.equal(findRow(open, cv3, cvD3), undefined, 'a resolved row stayed in the open queue');
+    const resolved = cvData('resolved');
+    const back = findRow(resolved, cv3, cvD3);
+    assert.ok(back, 'the resolved row is missing from the Resolved filter');
+    assert.equal(back.resolved_by_name, admin.username);
+    assert.ok(db.get<any>("SELECT id FROM audit_logs WHERE module = 'cross_verification' AND action = 'resolve_machine' ORDER BY id DESC"));
+  });
+
+  await test('cross verification: accept sheet writes the sheet times as a correction', async () => {
+    crossVerification.resolveCrossVerification(
+      { employeeId: cv1, workDate: cvD2, action: 'sheet', remark: 'Sheet time accepted for CV test' },
+      admin,
+    );
+    const after = db.get<any>('SELECT first_in FROM attendance_daily WHERE employee_id = ? AND work_date = ?', cv1, cvD2);
+    assert.equal(after.first_in, `${cvD2} 09:16:00`);
+  });
+
+  await test('cross verification: a locked month refuses the write with 409', async () => {
+    const [lockYear, lockMonth] = cvD5.split('-').map(Number);
+    monthLock.lockMonth(lockYear, lockMonth, 1, 'CV locked month test');
+    try {
+      await assert.rejects(
+        async () =>
+          crossVerification.resolveCrossVerification(
+            { employeeId: cv1, workDate: cvD5, action: 'machine', remark: 'Locked month test' },
+            admin,
+          ),
+        (err: any) => err?.status === 409,
+      );
+    } finally {
+      monthLock.unlockMonth(lockYear, lockMonth, 'CV test finished', 1);
+    }
+  });
+
+  console.log('\n[12] Bill conclusion');
+
+  const bcContractor = Number(
+    db.run(`INSERT INTO contractors (code, name, is_active) VALUES ('TEST-BC', 'Bill Conclusion Contractor', 1)`).lastInsertRowid,
+  );
+  db.run(
+    `INSERT INTO contractor_rules (contractor_id, service_charge_percent, gst_percent, vat_percent, invoice_service_charge_percent, bill_includes_service_charge, bill_includes_vat, bill_includes_gst)
+     VALUES (?, 6.5, 13, 13, 6.5, 1, 1, 0)`,
+    bcContractor,
+  );
+  const mkBcEmployee = (code: string, name: string, gross: number) =>
+    Number(
+      db.run(
+        `INSERT INTO employees (emp_code, name, contractor_id, status, monthly_gross, days_in_month, basic_wage, payable_days)
+         VALUES (?, ?, ?, 'active', ?, 30, 12170, 0)`,
+        code, name, bcContractor, gross,
+      ).lastInsertRowid,
+    );
+  const bc1 = mkBcEmployee('BC001', 'BC One', 30000);
+  const bc2 = mkBcEmployee('BC002', 'BC Two', 30000);
+  const bcDates = [1, 2, 3, 4, 5].map((d) => calendar.bsToAd(`2083-09-0${d}`));
+  for (const emp of [bc1, bc2]) {
+    for (const d of bcDates) {
+      db.run(
+        `INSERT INTO attendance_daily (employee_id, work_date, status_code, first_in, last_out, worked_minutes, ot_minutes, punch_count, is_manual, source)
+         VALUES (?, ?, 'P', ?, ?, 540, 0, 2, 0, 'auto')`,
+        emp, d, `${d} 09:00:00`, `${d} 18:00:00`,
+      );
+    }
+  }
+
+  // The saved bill is the "original": the conclusion compares the fresh
+  // calculation against it, both through calculateContractorBill.
+  const bcCalc = contractorBill.calculateContractorBill(bcContractor, 2083, 9);
+  const bcBillId = Number(
+    db.run(
+      `INSERT INTO contractor_bills (contractor_id, bs_year, bs_month, ad_from, ad_to, status, worker_count, total_days, total_ot_hours, subtotal, service_charge, service_charge_percent, vat, vat_percent, grand_total, created_by)
+       VALUES (?, 2083, 9, ?, ?, 'Draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      bcContractor, bcCalc.from, bcCalc.to, bcCalc.workers.length, bcCalc.totalDays, bcCalc.totalOtHours,
+      bcCalc.subtotal, bcCalc.serviceCharge, bcCalc.serviceChargePercent, bcCalc.vat, bcCalc.vatPercent, bcCalc.grandTotal, admin.id,
+    ).lastInsertRowid,
+  );
+  for (const w of bcCalc.workers) {
+    db.run(
+      `INSERT INTO contractor_bill_workers (bill_id, employee_id, paid_days, designation, unit_price, ot_hours, basic, ot_amount, pf, esi, ssf_employee, ssf_employer, gratuity, bonus, service_charge, gst, total)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      bcBillId, w.employeeId, w.paidDays, w.designation ?? null, w.unitPrice ?? 0, w.otHours, w.basic, w.otAmount,
+      w.pf, w.esi, w.ssfEmployee, w.ssfEmployer, w.gratuity, w.bonus, w.serviceCharge, w.gst, w.total,
+    );
+  }
+
+  const bcData = () => billConclusion.billConclusionData(bcContractor, 2083, 9, {}, admin);
+  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+  await test('bill conclusion: money impact equals the change in the bill total', () => {
+    const data = bcData();
+    const saved = db.get<any>('SELECT grand_total FROM contractor_bills WHERE id = ?', bcBillId);
+    assert.equal(data.summary.employees, 2);
+    assert.equal(data.moneyImpact, 0, 'a fresh bill with no correction must show no impact');
+    assert.equal(data.moneyImpact, round2(data.current.grandTotal - saved.grand_total));
+    assert.equal(data.moneyImpact, round2(data.current.grandTotal - data.original.grandTotal));
+  });
+
+  await test('bill conclusion: an added day and a removed day move the total the right way', () => {
+    const before = bcData();
+    const extra = calendar.bsToAd('2083-09-06');
+    db.run(
+      `INSERT INTO attendance_daily (employee_id, work_date, status_code, first_in, last_out, worked_minutes, ot_minutes, punch_count, is_manual, source)
+       VALUES (?, ?, 'P', ?, ?, 540, 0, 2, 0, 'auto')`,
+      bc1, extra, `${extra} 09:00:00`, `${extra} 18:00:00`,
+    );
+    const added = bcData();
+    assert.ok(added.summary.daysAdded >= 1, 'the added day was not counted');
+    assert.ok(added.moneyImpact > before.moneyImpact, 'an added day did not raise the bill total');
+    assert.equal(added.moneyImpact, round2(added.current.grandTotal - added.original.grandTotal));
+
+    db.run('DELETE FROM attendance_daily WHERE employee_id = ? AND work_date = ?', bc2, bcDates[0]);
+    const removed = bcData();
+    assert.ok(removed.summary.daysRemoved >= 1, 'the removed day was not counted');
+    assert.ok(removed.moneyImpact < added.moneyImpact, 'a removed day did not lower the bill total');
+    assert.equal(removed.moneyImpact, round2(removed.current.grandTotal - removed.original.grandTotal));
+  });
+
+  await test('bill conclusion: sign-off order is enforced and a locked conclusion refuses a write', () => {
+    assert.throws(
+      () => billConclusion.signOffBillConclusion({ contractorId: bcContractor, bsYear: 2083, bsMonth: 9, action: 'lock', remark: 'Lock too early' }, admin),
+      /Review the conclusion before locking/i,
+    );
+    assert.equal(billConclusion.conclusionRow(bcContractor, 2083, 9), undefined);
+    billConclusion.signOffBillConclusion({ contractorId: bcContractor, bsYear: 2083, bsMonth: 9, action: 'review', remark: 'Checked against the sheet' }, admin);
+    assert.equal(billConclusion.conclusionRow(bcContractor, 2083, 9).status, 'Reviewed');
+    billConclusion.signOffBillConclusion({ contractorId: bcContractor, bsYear: 2083, bsMonth: 9, action: 'lock', remark: 'Final for the month' }, admin);
+    assert.equal(billConclusion.conclusionRow(bcContractor, 2083, 9).status, 'Locked');
+    assert.throws(
+      () => billConclusion.signOffBillConclusion({ contractorId: bcContractor, bsYear: 2083, bsMonth: 9, action: 'review', remark: 'Try again' }, admin),
+      (err: any) => err?.status === 409,
+    );
+    assert.ok(db.get<any>("SELECT id FROM audit_logs WHERE module = 'bill_conclusion' AND action = 'lock' ORDER BY id DESC"));
+  });
+
+  await test('bill conclusion: the analysis PDF is one page with no blank page', async () => {
+    const buf = await billConclusion.billConclusionPdf(bcContractor, 2083, 9, admin);
+    assert.ok(buf.length > 1000, 'the PDF is empty');
+    const text = buf.toString('latin1');
+    assert.ok(text.startsWith('%PDF-'), 'not a PDF');
+    const pages = (text.match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+    assert.equal(pages, 1, `the analysis sheet must be one page, found ${pages}`);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

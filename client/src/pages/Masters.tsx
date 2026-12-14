@@ -104,6 +104,7 @@ function formFromRow(kind: Kind, row: any): any {
 export default function Masters() {
   const toast = useToast();
   const [tab, setTab] = useState<Kind>('departments');
+  const [search, setSearch] = useState('');
   const { data, loading, reload } = useFetch<any>(`/masters/${tab}`);
   const branches = useFetch<any>('/masters/branches');
   const [modal, setModal] = useState<{ mode: 'create' | 'edit'; row?: any } | null>(null);
@@ -111,10 +112,34 @@ export default function Masters() {
   const [busy, setBusy] = useState(false);
 
   const rows: any[] = data?.rows ?? [];
+  const filteredRows = rows.filter((r) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return `${r.code ?? ''} ${r.name ?? ''}`.toLowerCase().includes(q);
+  });
+
+  function exportCsv() {
+    const cols = columns.filter((c) => c.key !== 'actions');
+    const header = cols.map((c) => c.header).join(',');
+    const lines = filteredRows.map((r) =>
+      cols.map((c) => `"${String(r[c.key] ?? '').replace(/"/g, '""')}"`).join(','),
+    );
+    const blob = new Blob([header + '\n' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${tab}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success(`${filteredRows.length} row(s) exported`);
+  }
 
   function switchTab(next: string) {
     const kind = next as Kind;
     setTab(kind);
+    setSearch('');
     setModal(null);
     setForm(emptyForm(kind));
   }
@@ -295,10 +320,17 @@ export default function Masters() {
       <div className="notice notice-info">
         This screen is restricted to the Super Admin. Other roles see these masters only where their own screens use them.
       </div>
+      <div className="filters">
+        <label className="field grow">
+          <span className="field-label">Search</span>
+          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search code or name" />
+        </label>
+        <Button size="sm" onClick={exportCsv} disabled={filteredRows.length === 0}>Export CSV</Button>
+      </div>
       <Card pad={false}>
         <DataTable
           columns={columns}
-          rows={rows}
+          rows={filteredRows}
           loading={loading}
           rowKey={(r) => String(r.id ?? r.code)}
           empty={`No ${tab.replace('-', ' ')} yet`}

@@ -4,12 +4,15 @@ import type { Response } from 'express';
 import { downloadHeaders } from '../lib/http';
 import { formatBsDate, formatDualDate, formatNepalDateTime, todayNepalISO } from '../lib/dates';
 import { displayCode } from '../lib/attendanceCodes';
+import { MONEY_EXCEL_FORMAT, money } from '../lib/money';
 
 export interface ExportColumn {
   key: string;
   header: string;
   width?: number;
   align?: 'left' | 'right' | 'center';
+  /** A money column: always two decimals, e.g. 1,273,646.92. */
+  money?: boolean;
 }
 
 export interface WorkbookOptions {
@@ -168,7 +171,7 @@ function buildSheet(wb: ExcelJS.Workbook, opts: WorkbookOptions) {
         vertical: 'middle',
         wrapText: String(value ?? '').length > 32,
       };
-      if (numeric) cell.numFmt = '#,##0.##';
+      if (numeric) cell.numFmt = c.money ? MONEY_EXCEL_FORMAT : '#,##0.##';
       cell.border = border('thin');
       if (rowIndex % 2 === 0) {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: THEME.zebra } };
@@ -194,7 +197,7 @@ function buildSheet(wb: ExcelJS.Workbook, opts: WorkbookOptions) {
       cell.font = { bold: true, size: 9.5, name: 'Calibri', color: { argb: THEME.ink } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: THEME.totals } };
       cell.alignment = { horizontal: c.align ?? (typeof value === 'number' ? 'right' : 'left'), vertical: 'middle' };
-      if (typeof value === 'number') cell.numFmt = '#,##0.##';
+      if (typeof value === 'number') cell.numFmt = c.money ? MONEY_EXCEL_FORMAT : '#,##0.##';
       const b = border('thin');
       b.top = { style: 'double', color: { argb: THEME.navy } };
       cell.border = b;
@@ -352,6 +355,7 @@ export function pdfBuffer(opts: PdfOptions): Promise<Buffer> {
           if (v === null || v === undefined) return '';
           if (v instanceof Date) return v.toISOString().slice(0, 16).replace('T', ' ');
           if (isStatusColumn(c.key)) return statusText(v);
+          if (c.money) return money(v);
           return String(v);
         });
         doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(6.7);
@@ -420,6 +424,11 @@ export function pdfBuffer(opts: PdfOptions): Promise<Buffer> {
         doc.moveTo(left, footerY - 4).lineTo(right, footerY - 4).lineWidth(0.5).strokeColor('#cbd5e1').stroke();
         doc.restore();
         doc.fillColor('#64748b').font('Helvetica').fontSize(6.3);
+        // The footer sits below the bottom margin. Without this, pdfkit treats the
+        // footer text as overflow and adds a new page for it, which printed as
+        // blank pages 2 and 3 on a one-page bill.
+        const savedBottom = doc.page.margins.bottom;
+        doc.page.margins.bottom = 0;
         doc.text(
           `${company}  |  Generated ${formatNepalDateTime(new Date().toISOString())}  |  BS ${formatBsDate(todayNepalISO())}`,
           left,
@@ -431,6 +440,7 @@ export function pdfBuffer(opts: PdfOptions): Promise<Buffer> {
           align: 'right',
           lineBreak: false,
         });
+        doc.page.margins.bottom = savedBottom;
       }
       doc.end();
     } catch (err) {

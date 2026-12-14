@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { requirePermission } from '../auth';
-import { ah, badRequest } from '../lib/http';
+import { ah, badRequest, str } from '../lib/http';
 import { adToBs, formatNepalDateTime, hoursLabel, isDateString } from '../lib/dates';
 import { settingsMap } from '../db/seed';
 import { audit } from '../lib/audit';
+import { get, run } from '../db';
+import { assertDateUnlocked } from '../services/monthLock';
 import { broadcast } from '../realtime';
 import { sendPdf, sendWorkbook, type ExportColumn } from '../services/export';
 import {
@@ -28,6 +30,14 @@ function filtersFrom(req: any): OvertimeFilters {
     page: req.query.page ? Number(req.query.page) : undefined,
     pageSize: req.query.pageSize ? Number(req.query.pageSize) : undefined,
   };
+}
+
+/** HH:MM from a stored punch time; empty when the punch is missing. */
+function clockTime(value?: string | null): string {
+  const text = String(value ?? '');
+  if (!text || text.startsWith('0000')) return '';
+  const m = /(\d{2}):(\d{2})/.exec(text.slice(10));
+  return m ? `${m[1]}:${m[2]}` : '';
 }
 
 function statusLabel(status: string) {
@@ -123,6 +133,9 @@ router.get('/overtime/recon/export', requirePermission('ot_reconciliation', 'exp
     { key: 'department', header: 'Department' },
     { key: 'designation', header: 'Designation' },
     { key: 'shift', header: 'Shift' },
+    { key: 'reqWh', header: 'Req WH' },
+    { key: 'inTime', header: 'In Time' },
+    { key: 'outTime', header: 'Out Time' },
     { key: 'bioOt', header: 'Bio OT' },
     { key: 'supervisorOt', header: 'Supervisor OT' },
     { key: 'gatePass', header: 'Gate Pass' },
@@ -142,8 +155,11 @@ router.get('/overtime/recon/export', requirePermission('ot_reconciliation', 'exp
     bsDate: adToBs(r.work_date),
     empCode: r.emp_code,
     employeeName: r.employee_name,
+    reqWh: r.req_wh_minutes === null || r.req_wh_minutes === undefined ? '' : hoursLabel(r.req_wh_minutes),
+    inTime: clockTime(r.in_time),
+    outTime: clockTime(r.out_time),
     bioOt: hoursLabel(r.bio_ot_minutes),
-    supervisorOt: hoursLabel(r.supervisor_ot_minutes),
+    supervisorOt: r.has_supervisor_ot ? hoursLabel(r.supervisor_ot_minutes) : '',
     gatePass: hoursLabel(r.gate_pass_minutes),
     compared: hoursLabel(r.compared_minutes),
     gateDeduction: hoursLabel(r.gate_pass_deduction_minutes),
@@ -204,6 +220,49 @@ router.get('/overtime/recon/export', requirePermission('ot_reconciliation', 'exp
     recordType: 'overtime_recon',
     after: { format, rows: rows.length, from: result.from, to: result.to },
   });
+}));
+
+router.post('/overtime/manual', requirePermission('ot_reconciliation', 'edit'), ah((req, res) => {
+  const employeeId = Number(req.body?.employeeId);
+  const date = str(req.body?.date, 10);
+  const minutes = Number(req.body?.minutes);
+  const reason = str(req.body?.reason, 300);
+  if (!employeeId || !isDateString(date)) throw badRequest('Employee and date are required');
+  if (!reason) throw badRequest('Reason is required');
+  assertDateUnlocked(date);
+  const before = get<any>('SELECT ot_minutes FROM attendance_daily WHERE employee_id = ? AND work_date = ?', employeeId, date);
+  const oldVal = before?.ot_minutes ?? 0;
+  run(`INSERT INTO attendance_daily (employee_id, work_date, status_code, ot_minutes, is_manual, rule_source)
+      VALUES (?, ?, 'P', ?, 1, 'manual_ot')
+      ON CONFLICT(employee_id, work_date) DO UPDATE SET ot_minutes = excluded.ot_minutes, is_manual = 1`, employeeId, date, minutes);
+  audit(req, { module: 'overtime', action: 'manual_ot', recordType: 'attendance_daily', recordId: 0, before: { ot_minutes: oldVal }, after: { ot_minutes: minutes, reason } });
+  res.json({ ok: true, old: oldVal, new: minutes });
+}));
+
+router.get('/ot-reconciliation/strip', requirePermission('ot_reconciliation', 'view'), ah((req, res) => {
+  let from = String(req.query.from || '');
+  let to = String(req.query.to || '');
+  if (req.query.bsYear && req.query.bsMonth) {
+    const r = (require('../lib/dates') as any).bsMonthRange(Number(req.query.bsYear), Number(req.query.bsMonth));
+    from = r.from; to = r.to;
+  }
+  if (!from || !to) {
+    const y = Number(req.query.year) || new Date().getFullYear();
+    const m = Number(req.query.month) || new Date().getMonth() + 1;
+    from = `${y}-${String(m).padStart(2,'0')}-01`;
+    const last = new Date(y, m, 0).getDate();
+    to = `${y}-${String(m).padStart(2,'0')}-${String(last).padStart(2,'0')}`;
+  }
+  const sc = req.user?.scopeContractors ?? [];
+  const sl = req.user?.scopeLocations ?? [];
+  const sd = req.user?.scopeDepartments ?? [];
+  const empFilter = 'e.id IN (SELECT id FROM employees WHERE 1=1' +
+    (sc.length ? ' AND contractor_id IN (' + sc.join(',') + ')' : '') +
+    (sl.length && !sl.includes('All') ? ' AND work_location IN (' + sl.map((x: string) => `'${x}'`).join(',') + ')' : '') +
+    (sd.length ? ' AND department_id IN (' + sd.join(',') + ')' : '') + ')';
+  const otHours = (get<{ c: number }>(`SELECT COALESCE(SUM(o.final_ot_minutes),0)/60.0 AS c FROM overtime_recon o JOIN employees e ON e.id=o.employee_id WHERE o.work_date >= ? AND o.work_date <= ? AND o.status='approved' AND ${empFilter.replace('e.id','o.employee_id')}`, from, to)?.c) ?? 0;
+  const waiting = get<{ c: number }>(`SELECT COUNT(*) AS c FROM overtime_recon o JOIN employees e ON e.id=o.employee_id WHERE o.work_date >= ? AND o.work_date <= ? AND o.status='pending' AND ${empFilter.replace('e.id','o.employee_id')}`, from, to)?.c ?? 0;
+  res.json({ otHours: Math.round(otHours * 100) / 100, waiting });
 }));
 
 export default router;

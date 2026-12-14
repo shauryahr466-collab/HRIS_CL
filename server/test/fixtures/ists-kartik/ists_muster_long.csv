@@ -1,0 +1,451 @@
+emp_code,name,date_ad,code
+1537,Kiran Kumar Thapa,2026-10-18,PH
+1537,Kiran Kumar Thapa,2026-10-19,PH
+1537,Kiran Kumar Thapa,2026-10-20,PH
+1537,Kiran Kumar Thapa,2026-10-21,PH
+1537,Kiran Kumar Thapa,2026-10-22,PH
+1537,Kiran Kumar Thapa,2026-10-23,A
+1537,Kiran Kumar Thapa,2026-10-24,WO
+1537,Kiran Kumar Thapa,2026-10-25,P
+1537,Kiran Kumar Thapa,2026-10-26,P
+1537,Kiran Kumar Thapa,2026-10-27,P
+1537,Kiran Kumar Thapa,2026-10-28,P
+1537,Kiran Kumar Thapa,2026-10-29,P
+1537,Kiran Kumar Thapa,2026-10-30,A
+1537,Kiran Kumar Thapa,2026-10-31,WO
+1537,Kiran Kumar Thapa,2026-11-01,P
+1537,Kiran Kumar Thapa,2026-11-02,P
+1537,Kiran Kumar Thapa,2026-11-03,P
+1537,Kiran Kumar Thapa,2026-11-04,P
+1537,Kiran Kumar Thapa,2026-11-05,P
+1537,Kiran Kumar Thapa,2026-11-06,P
+1537,Kiran Kumar Thapa,2026-11-07,PWO
+1537,Kiran Kumar Thapa,2026-11-08,PH
+1537,Kiran Kumar Thapa,2026-11-09,PH
+1537,Kiran Kumar Thapa,2026-11-10,PH
+1537,Kiran Kumar Thapa,2026-11-11,PH
+1537,Kiran Kumar Thapa,2026-11-12,P
+1537,Kiran Kumar Thapa,2026-11-13,P
+1537,Kiran Kumar Thapa,2026-11-14,PWO
+1537,Kiran Kumar Thapa,2026-11-15,PPH
+1537,Kiran Kumar Thapa,2026-11-16,P
+1119,Nikesh Kumar Patel,2026-10-18,PH
+1119,Nikesh Kumar Patel,2026-10-19,PH
+1119,Nikesh Kumar Patel,2026-10-20,PH
+1119,Nikesh Kumar Patel,2026-10-21,PH
+1119,Nikesh Kumar Patel,2026-10-22,PH
+1119,Nikesh Kumar Patel,2026-10-23,A
+1119,Nikesh Kumar Patel,2026-10-24,WO
+1119,Nikesh Kumar Patel,2026-10-25,P
+1119,Nikesh Kumar Patel,2026-10-26,P
+1119,Nikesh Kumar Patel,2026-10-27,P
+1119,Nikesh Kumar Patel,2026-10-28,P
+1119,Nikesh Kumar Patel,2026-10-29,P
+1119,Nikesh Kumar Patel,2026-10-30,P
+1119,Nikesh Kumar Patel,2026-10-31,PWO
+1119,Nikesh Kumar Patel,2026-11-01,P
+1119,Nikesh Kumar Patel,2026-11-02,P
+1119,Nikesh Kumar Patel,2026-11-03,P
+1119,Nikesh Kumar Patel,2026-11-04,P
+1119,Nikesh Kumar Patel,2026-11-05,P
+1119,Nikesh Kumar Patel,2026-11-06,P
+1119,Nikesh Kumar Patel,2026-11-07,PWO
+1119,Nikesh Kumar Patel,2026-11-08,PH
+1119,Nikesh Kumar Patel,2026-11-09,PH
+1119,Nikesh Kumar Patel,2026-11-10,PH
+1119,Nikesh Kumar Patel,2026-11-11,PH
+1119,Nikesh Kumar Patel,2026-11-12,A
+1119,Nikesh Kumar Patel,2026-11-13,A
+1119,Nikesh Kumar Patel,2026-11-14,WO
+1119,Nikesh Kumar Patel,2026-11-15,PH
+1119,Nikesh Kumar Patel,2026-11-16,P
+1156,Krishna Patel,2026-10-18,PH
+1156,Krishna Patel,2026-10-19,PH
+1156,Krishna Patel,2026-10-20,PH
+1156,Krishna Patel,2026-10-21,PH
+1156,Krishna Patel,2026-10-22,PH
+1156,Krishna Patel,2026-10-23,P
+1156,Krishna Patel,2026-10-24,PWO
+1156,Krishna Patel,2026-10-25,P
+1156,Krishna Patel,2026-10-26,P
+1156,Krishna Patel,2026-10-27,P
+1156,Krishna Patel,2026-10-28,P
+1156,Krishna Patel,2026-10-29,P
+1156,Krishna Patel,2026-10-30,P
+1156,Krishna Patel,2026-10-31,PWO
+1156,Krishna Patel,2026-11-01,P
+1156,Krishna Patel,2026-11-02,P
+1156,Krishna Patel,2026-11-03,P
+1156,Krishna Patel,2026-11-04,P
+1156,Krishna Patel,2026-11-05,P
+1156,Krishna Patel,2026-11-06,P
+1156,Krishna Patel,2026-11-07,WO
+1156,Krishna Patel,2026-11-08,PH
+1156,Krishna Patel,2026-11-09,PH
+1156,Krishna Patel,2026-11-10,PH
+1156,Krishna Patel,2026-11-11,PH
+1156,Krishna Patel,2026-11-12,P
+1156,Krishna Patel,2026-11-13,P
+1156,Krishna Patel,2026-11-14,PWO
+1156,Krishna Patel,2026-11-15,PH
+1156,Krishna Patel,2026-11-16,A
+1518,Kumar Pokherel,2026-10-18,PH
+1518,Kumar Pokherel,2026-10-19,PH
+1518,Kumar Pokherel,2026-10-20,PH
+1518,Kumar Pokherel,2026-10-21,PH
+1518,Kumar Pokherel,2026-10-22,PH
+1518,Kumar Pokherel,2026-10-23,A
+1518,Kumar Pokherel,2026-10-24,PWO
+1518,Kumar Pokherel,2026-10-25,P
+1518,Kumar Pokherel,2026-10-26,P
+1518,Kumar Pokherel,2026-10-27,P
+1518,Kumar Pokherel,2026-10-28,P
+1518,Kumar Pokherel,2026-10-29,P
+1518,Kumar Pokherel,2026-10-30,P
+1518,Kumar Pokherel,2026-10-31,PWO
+1518,Kumar Pokherel,2026-11-01,P
+1518,Kumar Pokherel,2026-11-02,P
+1518,Kumar Pokherel,2026-11-03,P
+1518,Kumar Pokherel,2026-11-04,P
+1518,Kumar Pokherel,2026-11-05,P
+1518,Kumar Pokherel,2026-11-06,P
+1518,Kumar Pokherel,2026-11-07,WO
+1518,Kumar Pokherel,2026-11-08,PH
+1518,Kumar Pokherel,2026-11-09,PH
+1518,Kumar Pokherel,2026-11-10,PH
+1518,Kumar Pokherel,2026-11-11,PH
+1518,Kumar Pokherel,2026-11-12,A
+1518,Kumar Pokherel,2026-11-13,A
+1518,Kumar Pokherel,2026-11-14,A
+1518,Kumar Pokherel,2026-11-15,PH
+1518,Kumar Pokherel,2026-11-16,A
+1519,Jitrendra Singh Danuwar,2026-10-18,PH
+1519,Jitrendra Singh Danuwar,2026-10-19,PH
+1519,Jitrendra Singh Danuwar,2026-10-20,PH
+1519,Jitrendra Singh Danuwar,2026-10-21,PH
+1519,Jitrendra Singh Danuwar,2026-10-22,PH
+1519,Jitrendra Singh Danuwar,2026-10-23,A
+1519,Jitrendra Singh Danuwar,2026-10-24,WO
+1519,Jitrendra Singh Danuwar,2026-10-25,P
+1519,Jitrendra Singh Danuwar,2026-10-26,P
+1519,Jitrendra Singh Danuwar,2026-10-27,P
+1519,Jitrendra Singh Danuwar,2026-10-28,P
+1519,Jitrendra Singh Danuwar,2026-10-29,P
+1519,Jitrendra Singh Danuwar,2026-10-30,P
+1519,Jitrendra Singh Danuwar,2026-10-31,PWO
+1519,Jitrendra Singh Danuwar,2026-11-01,P
+1519,Jitrendra Singh Danuwar,2026-11-02,P
+1519,Jitrendra Singh Danuwar,2026-11-03,P
+1519,Jitrendra Singh Danuwar,2026-11-04,P
+1519,Jitrendra Singh Danuwar,2026-11-05,P
+1519,Jitrendra Singh Danuwar,2026-11-06,P
+1519,Jitrendra Singh Danuwar,2026-11-07,WO
+1519,Jitrendra Singh Danuwar,2026-11-08,PH
+1519,Jitrendra Singh Danuwar,2026-11-09,PH
+1519,Jitrendra Singh Danuwar,2026-11-10,PH
+1519,Jitrendra Singh Danuwar,2026-11-11,PH
+1519,Jitrendra Singh Danuwar,2026-11-12,A
+1519,Jitrendra Singh Danuwar,2026-11-13,A
+1519,Jitrendra Singh Danuwar,2026-11-14,A
+1519,Jitrendra Singh Danuwar,2026-11-15,PH
+1519,Jitrendra Singh Danuwar,2026-11-16,A
+1517,Tara Bahadur Magar,2026-10-18,PH
+1517,Tara Bahadur Magar,2026-10-19,PH
+1517,Tara Bahadur Magar,2026-10-20,PH
+1517,Tara Bahadur Magar,2026-10-21,PH
+1517,Tara Bahadur Magar,2026-10-22,PH
+1517,Tara Bahadur Magar,2026-10-23,A
+1517,Tara Bahadur Magar,2026-10-24,A
+1517,Tara Bahadur Magar,2026-10-25,A
+1517,Tara Bahadur Magar,2026-10-26,A
+1517,Tara Bahadur Magar,2026-10-27,P
+1517,Tara Bahadur Magar,2026-10-28,P
+1517,Tara Bahadur Magar,2026-10-29,P
+1517,Tara Bahadur Magar,2026-10-30,P
+1517,Tara Bahadur Magar,2026-10-31,WO
+1517,Tara Bahadur Magar,2026-11-01,A
+1517,Tara Bahadur Magar,2026-11-02,P
+1517,Tara Bahadur Magar,2026-11-03,P
+1517,Tara Bahadur Magar,2026-11-04,P
+1517,Tara Bahadur Magar,2026-11-05,P
+1517,Tara Bahadur Magar,2026-11-06,P
+1517,Tara Bahadur Magar,2026-11-07,WO
+1517,Tara Bahadur Magar,2026-11-08,PH
+1517,Tara Bahadur Magar,2026-11-09,PH
+1517,Tara Bahadur Magar,2026-11-10,PH
+1517,Tara Bahadur Magar,2026-11-11,PH
+1517,Tara Bahadur Magar,2026-11-12,A
+1517,Tara Bahadur Magar,2026-11-13,A
+1517,Tara Bahadur Magar,2026-11-14,A
+1517,Tara Bahadur Magar,2026-11-15,PH
+1517,Tara Bahadur Magar,2026-11-16,A
+1597,Dip Raj Tamang,2026-10-18,PH
+1597,Dip Raj Tamang,2026-10-19,PH
+1597,Dip Raj Tamang,2026-10-20,PH
+1597,Dip Raj Tamang,2026-10-21,PH
+1597,Dip Raj Tamang,2026-10-22,PH
+1597,Dip Raj Tamang,2026-10-23,A
+1597,Dip Raj Tamang,2026-10-24,WO
+1597,Dip Raj Tamang,2026-10-25,P
+1597,Dip Raj Tamang,2026-10-26,P
+1597,Dip Raj Tamang,2026-10-27,P
+1597,Dip Raj Tamang,2026-10-28,P
+1597,Dip Raj Tamang,2026-10-29,P
+1597,Dip Raj Tamang,2026-10-30,P
+1597,Dip Raj Tamang,2026-10-31,PWO
+1597,Dip Raj Tamang,2026-11-01,P
+1597,Dip Raj Tamang,2026-11-02,P
+1597,Dip Raj Tamang,2026-11-03,P
+1597,Dip Raj Tamang,2026-11-04,P
+1597,Dip Raj Tamang,2026-11-05,P
+1597,Dip Raj Tamang,2026-11-06,P
+1597,Dip Raj Tamang,2026-11-07,PWO
+1597,Dip Raj Tamang,2026-11-08,PH
+1597,Dip Raj Tamang,2026-11-09,PH
+1597,Dip Raj Tamang,2026-11-10,PH
+1597,Dip Raj Tamang,2026-11-11,PH
+1597,Dip Raj Tamang,2026-11-12,A
+1597,Dip Raj Tamang,2026-11-13,A
+1597,Dip Raj Tamang,2026-11-14,A
+1597,Dip Raj Tamang,2026-11-15,PH
+1597,Dip Raj Tamang,2026-11-16,A
+1190,Sanjay Yadav,2026-10-18,PH
+1190,Sanjay Yadav,2026-10-19,PH
+1190,Sanjay Yadav,2026-10-20,PH
+1190,Sanjay Yadav,2026-10-21,PH
+1190,Sanjay Yadav,2026-10-22,PH
+1190,Sanjay Yadav,2026-10-23,WO
+1190,Sanjay Yadav,2026-10-24,P
+1190,Sanjay Yadav,2026-10-25,P
+1190,Sanjay Yadav,2026-10-26,P
+1190,Sanjay Yadav,2026-10-27,P
+1190,Sanjay Yadav,2026-10-28,P
+1190,Sanjay Yadav,2026-10-29,P
+1190,Sanjay Yadav,2026-10-30,WO
+1190,Sanjay Yadav,2026-10-31,A
+1190,Sanjay Yadav,2026-11-01,P
+1190,Sanjay Yadav,2026-11-02,P
+1190,Sanjay Yadav,2026-11-03,P
+1190,Sanjay Yadav,2026-11-04,P
+1190,Sanjay Yadav,2026-11-05,P
+1190,Sanjay Yadav,2026-11-06,PWO
+1190,Sanjay Yadav,2026-11-07,A
+1190,Sanjay Yadav,2026-11-08,PH
+1190,Sanjay Yadav,2026-11-09,PH
+1190,Sanjay Yadav,2026-11-10,PH
+1190,Sanjay Yadav,2026-11-11,PH
+1190,Sanjay Yadav,2026-11-12,P
+1190,Sanjay Yadav,2026-11-13,PWO
+1190,Sanjay Yadav,2026-11-14,P
+1190,Sanjay Yadav,2026-11-15,PPH
+1190,Sanjay Yadav,2026-11-16,P
+1250,Sonu Kumar Sah,2026-10-18,PPH
+1250,Sonu Kumar Sah,2026-10-19,PPH
+1250,Sonu Kumar Sah,2026-10-20,PPH
+1250,Sonu Kumar Sah,2026-10-21,PPH
+1250,Sonu Kumar Sah,2026-10-22,PPH
+1250,Sonu Kumar Sah,2026-10-23,P
+1250,Sonu Kumar Sah,2026-10-24,P
+1250,Sonu Kumar Sah,2026-10-25,PWO
+1250,Sonu Kumar Sah,2026-10-26,P
+1250,Sonu Kumar Sah,2026-10-27,P
+1250,Sonu Kumar Sah,2026-10-28,A
+1250,Sonu Kumar Sah,2026-10-29,A
+1250,Sonu Kumar Sah,2026-10-30,P
+1250,Sonu Kumar Sah,2026-10-31,P
+1250,Sonu Kumar Sah,2026-11-01,PWO
+1250,Sonu Kumar Sah,2026-11-02,P
+1250,Sonu Kumar Sah,2026-11-03,P
+1250,Sonu Kumar Sah,2026-11-04,P
+1250,Sonu Kumar Sah,2026-11-05,P
+1250,Sonu Kumar Sah,2026-11-06,P
+1250,Sonu Kumar Sah,2026-11-07,A
+1250,Sonu Kumar Sah,2026-11-08,PH
+1250,Sonu Kumar Sah,2026-11-09,PH
+1250,Sonu Kumar Sah,2026-11-10,PH
+1250,Sonu Kumar Sah,2026-11-11,PH
+1250,Sonu Kumar Sah,2026-11-12,A
+1250,Sonu Kumar Sah,2026-11-13,A
+1250,Sonu Kumar Sah,2026-11-14,A
+1250,Sonu Kumar Sah,2026-11-15,PH
+1250,Sonu Kumar Sah,2026-11-16,A
+1222,Aman Khatiwada,2026-10-18,PH
+1222,Aman Khatiwada,2026-10-19,PH
+1222,Aman Khatiwada,2026-10-20,PH
+1222,Aman Khatiwada,2026-10-21,PH
+1222,Aman Khatiwada,2026-10-22,PH
+1222,Aman Khatiwada,2026-10-23,A
+1222,Aman Khatiwada,2026-10-24,WO
+1222,Aman Khatiwada,2026-10-25,P
+1222,Aman Khatiwada,2026-10-26,P
+1222,Aman Khatiwada,2026-10-27,P
+1222,Aman Khatiwada,2026-10-28,P
+1222,Aman Khatiwada,2026-10-29,P
+1222,Aman Khatiwada,2026-10-30,P
+1222,Aman Khatiwada,2026-10-31,WO
+1222,Aman Khatiwada,2026-11-01,P
+1222,Aman Khatiwada,2026-11-02,P
+1222,Aman Khatiwada,2026-11-03,P
+1222,Aman Khatiwada,2026-11-04,P
+1222,Aman Khatiwada,2026-11-05,A
+1222,Aman Khatiwada,2026-11-06,P
+1222,Aman Khatiwada,2026-11-07,PWO
+1222,Aman Khatiwada,2026-11-08,PPH
+1222,Aman Khatiwada,2026-11-09,PPH
+1222,Aman Khatiwada,2026-11-10,PPH
+1222,Aman Khatiwada,2026-11-11,PPH
+1222,Aman Khatiwada,2026-11-12,P
+1222,Aman Khatiwada,2026-11-13,A
+1222,Aman Khatiwada,2026-11-14,A
+1222,Aman Khatiwada,2026-11-15,PH
+1222,Aman Khatiwada,2026-11-16,A
+1288,Kamal Bahadur Rana Magar,2026-10-18,PH
+1288,Kamal Bahadur Rana Magar,2026-10-19,PH
+1288,Kamal Bahadur Rana Magar,2026-10-20,PH
+1288,Kamal Bahadur Rana Magar,2026-10-21,PH
+1288,Kamal Bahadur Rana Magar,2026-10-22,PH
+1288,Kamal Bahadur Rana Magar,2026-10-23,A
+1288,Kamal Bahadur Rana Magar,2026-10-24,A
+1288,Kamal Bahadur Rana Magar,2026-10-25,A
+1288,Kamal Bahadur Rana Magar,2026-10-26,P
+1288,Kamal Bahadur Rana Magar,2026-10-27,P
+1288,Kamal Bahadur Rana Magar,2026-10-28,P
+1288,Kamal Bahadur Rana Magar,2026-10-29,P
+1288,Kamal Bahadur Rana Magar,2026-10-30,P
+1288,Kamal Bahadur Rana Magar,2026-10-31,WO
+1288,Kamal Bahadur Rana Magar,2026-11-01,P
+1288,Kamal Bahadur Rana Magar,2026-11-02,P
+1288,Kamal Bahadur Rana Magar,2026-11-03,P
+1288,Kamal Bahadur Rana Magar,2026-11-04,P
+1288,Kamal Bahadur Rana Magar,2026-11-05,P
+1288,Kamal Bahadur Rana Magar,2026-11-06,P
+1288,Kamal Bahadur Rana Magar,2026-11-07,PWO
+1288,Kamal Bahadur Rana Magar,2026-11-08,PH
+1288,Kamal Bahadur Rana Magar,2026-11-09,PH
+1288,Kamal Bahadur Rana Magar,2026-11-10,PH
+1288,Kamal Bahadur Rana Magar,2026-11-11,PH
+1288,Kamal Bahadur Rana Magar,2026-11-12,A
+1288,Kamal Bahadur Rana Magar,2026-11-13,P
+1288,Kamal Bahadur Rana Magar,2026-11-14,PWO
+1288,Kamal Bahadur Rana Magar,2026-11-15,PPH
+1288,Kamal Bahadur Rana Magar,2026-11-16,P
+1211,Niranjan Gole,2026-10-18,PH
+1211,Niranjan Gole,2026-10-19,PH
+1211,Niranjan Gole,2026-10-20,PH
+1211,Niranjan Gole,2026-10-21,PH
+1211,Niranjan Gole,2026-10-22,PH
+1211,Niranjan Gole,2026-10-23,P
+1211,Niranjan Gole,2026-10-24,P
+1211,Niranjan Gole,2026-10-25,P
+1211,Niranjan Gole,2026-10-26,P
+1211,Niranjan Gole,2026-10-27,PWO
+1211,Niranjan Gole,2026-10-28,P
+1211,Niranjan Gole,2026-10-29,P
+1211,Niranjan Gole,2026-10-30,P
+1211,Niranjan Gole,2026-10-31,P
+1211,Niranjan Gole,2026-11-01,P
+1211,Niranjan Gole,2026-11-02,P
+1211,Niranjan Gole,2026-11-03,PWO
+1211,Niranjan Gole,2026-11-04,P
+1211,Niranjan Gole,2026-11-05,P
+1211,Niranjan Gole,2026-11-06,P
+1211,Niranjan Gole,2026-11-07,HD
+1211,Niranjan Gole,2026-11-08,PH
+1211,Niranjan Gole,2026-11-09,PH
+1211,Niranjan Gole,2026-11-10,PH
+1211,Niranjan Gole,2026-11-11,PH
+1211,Niranjan Gole,2026-11-12,A
+1211,Niranjan Gole,2026-11-13,A
+1211,Niranjan Gole,2026-11-14,A
+1211,Niranjan Gole,2026-11-15,PH
+1211,Niranjan Gole,2026-11-16,A
+1530,Sushil Yadav,2026-10-18,PH
+1530,Sushil Yadav,2026-10-19,PH
+1530,Sushil Yadav,2026-10-20,PH
+1530,Sushil Yadav,2026-10-21,PH
+1530,Sushil Yadav,2026-10-22,PH
+1530,Sushil Yadav,2026-10-23,PWO
+1530,Sushil Yadav,2026-10-24,P
+1530,Sushil Yadav,2026-10-25,P
+1530,Sushil Yadav,2026-10-26,P
+1530,Sushil Yadav,2026-10-27,P
+1530,Sushil Yadav,2026-10-28,P
+1530,Sushil Yadav,2026-10-29,P
+1530,Sushil Yadav,2026-10-30,PWO
+1530,Sushil Yadav,2026-10-31,P
+1530,Sushil Yadav,2026-11-01,P
+1530,Sushil Yadav,2026-11-02,P
+1530,Sushil Yadav,2026-11-03,P
+1530,Sushil Yadav,2026-11-04,P
+1530,Sushil Yadav,2026-11-05,P+OT
+1530,Sushil Yadav,2026-11-06,PWO
+1530,Sushil Yadav,2026-11-07,P
+1530,Sushil Yadav,2026-11-08,PPH
+1530,Sushil Yadav,2026-11-09,PPH
+1530,Sushil Yadav,2026-11-10,PPH
+1530,Sushil Yadav,2026-11-11,PH
+1530,Sushil Yadav,2026-11-12,P
+1530,Sushil Yadav,2026-11-13,PWO
+1530,Sushil Yadav,2026-11-14,P
+1530,Sushil Yadav,2026-11-15,PPH
+1530,Sushil Yadav,2026-11-16,P
+1103,Rahul Kumar Patel,2026-10-18,PH
+1103,Rahul Kumar Patel,2026-10-19,PH
+1103,Rahul Kumar Patel,2026-10-20,PH
+1103,Rahul Kumar Patel,2026-10-21,PH
+1103,Rahul Kumar Patel,2026-10-22,PH
+1103,Rahul Kumar Patel,2026-10-23,A
+1103,Rahul Kumar Patel,2026-10-24,WO
+1103,Rahul Kumar Patel,2026-10-25,P
+1103,Rahul Kumar Patel,2026-10-26,P
+1103,Rahul Kumar Patel,2026-10-27,P+OT
+1103,Rahul Kumar Patel,2026-10-28,P
+1103,Rahul Kumar Patel,2026-10-29,P
+1103,Rahul Kumar Patel,2026-10-30,P
+1103,Rahul Kumar Patel,2026-10-31,PWO
+1103,Rahul Kumar Patel,2026-11-01,P
+1103,Rahul Kumar Patel,2026-11-02,P+OT
+1103,Rahul Kumar Patel,2026-11-03,P
+1103,Rahul Kumar Patel,2026-11-04,P
+1103,Rahul Kumar Patel,2026-11-05,P
+1103,Rahul Kumar Patel,2026-11-06,P
+1103,Rahul Kumar Patel,2026-11-07,WO
+1103,Rahul Kumar Patel,2026-11-08,PH
+1103,Rahul Kumar Patel,2026-11-09,PH
+1103,Rahul Kumar Patel,2026-11-10,PH
+1103,Rahul Kumar Patel,2026-11-11,PH
+1103,Rahul Kumar Patel,2026-11-12,A
+1103,Rahul Kumar Patel,2026-11-13,A
+1103,Rahul Kumar Patel,2026-11-14,A
+1103,Rahul Kumar Patel,2026-11-15,PH
+1103,Rahul Kumar Patel,2026-11-16,A
+3014,Rupesh Kumar Mahara,2026-10-18,PPH
+3014,Rupesh Kumar Mahara,2026-10-19,PPH
+3014,Rupesh Kumar Mahara,2026-10-20,PPH
+3014,Rupesh Kumar Mahara,2026-10-21,PH
+3014,Rupesh Kumar Mahara,2026-10-22,PPH
+3014,Rupesh Kumar Mahara,2026-10-23,P
+3014,Rupesh Kumar Mahara,2026-10-24,PWO
+3014,Rupesh Kumar Mahara,2026-10-25,P
+3014,Rupesh Kumar Mahara,2026-10-26,P
+3014,Rupesh Kumar Mahara,2026-10-27,P
+3014,Rupesh Kumar Mahara,2026-10-28,P
+3014,Rupesh Kumar Mahara,2026-10-29,A
+3014,Rupesh Kumar Mahara,2026-10-30,P
+3014,Rupesh Kumar Mahara,2026-10-31,PWO
+3014,Rupesh Kumar Mahara,2026-11-01,P
+3014,Rupesh Kumar Mahara,2026-11-02,P
+3014,Rupesh Kumar Mahara,2026-11-03,P
+3014,Rupesh Kumar Mahara,2026-11-04,P
+3014,Rupesh Kumar Mahara,2026-11-05,P
+3014,Rupesh Kumar Mahara,2026-11-06,P
+3014,Rupesh Kumar Mahara,2026-11-07,A
+3014,Rupesh Kumar Mahara,2026-11-08,PH
+3014,Rupesh Kumar Mahara,2026-11-09,PH
+3014,Rupesh Kumar Mahara,2026-11-10,PH
+3014,Rupesh Kumar Mahara,2026-11-11,PH
+3014,Rupesh Kumar Mahara,2026-11-12,A
+3014,Rupesh Kumar Mahara,2026-11-13,A
+3014,Rupesh Kumar Mahara,2026-11-14,A
+3014,Rupesh Kumar Mahara,2026-11-15,PH
+3014,Rupesh Kumar Mahara,2026-11-16,A

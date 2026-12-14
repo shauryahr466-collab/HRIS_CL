@@ -23,14 +23,21 @@ import contractorRoutes from './routes/contractors';
 import contractorRuleRoutes from './routes/contractorRules';
 import deviceRoutes from './routes/devices';
 import attendanceRoutes from './routes/attendance';
+import contractorClaimRoutes from './routes/contractorClaims';
+import contractorBillRoutes from './routes/contractorBill';
 import shiftRoutes from './routes/shifts';
 import hrRoutes from './routes/hr';
 import musterRoutes from './routes/muster';
 import importRoutes from './routes/imports';
+import attendanceSheetRoutes from './routes/attendanceSheets';
+import crossVerificationRoutes from './routes/crossVerification';
+import billConclusionRoutes from './routes/billConclusion';
 import reportRoutes from './routes/reports';
 import overtimeRoutes from './routes/overtime';
 import systemRoutes from './routes/system';
 import masterRoutes from './routes/masters';
+import payrollRoutes from './routes/payroll';
+import missedPunchRoutes from './routes/missedPunches';
 import pushRoutes from './routes/push';
 
 const migrations = runMigrations();
@@ -76,14 +83,21 @@ app.use('/api', contractorRoutes);
 app.use('/api', contractorRuleRoutes);
 app.use('/api', deviceRoutes);
 app.use('/api', attendanceRoutes);
+app.use('/api', contractorClaimRoutes);
+app.use('/api', contractorBillRoutes);
 app.use('/api', shiftRoutes);
 app.use('/api', hrRoutes);
 app.use('/api', musterRoutes);
 app.use('/api', importRoutes);
+app.use('/api', attendanceSheetRoutes);
+app.use('/api', crossVerificationRoutes);
+app.use('/api', billConclusionRoutes);
 app.use('/api', reportRoutes);
 app.use('/api', overtimeRoutes);
 app.use('/api', systemRoutes);
 app.use('/api', masterRoutes);
+app.use('/api', payrollRoutes);
+app.use('/api', missedPunchRoutes);
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API endpoint not found' }));
 
@@ -131,6 +145,7 @@ server.headersTimeout = 66_000;
 attachRealtime(server);
 
 server.listen(PORT, HOST, () => {
+  console.log(`[startup] address=http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} port=${PORT} database=${DB_FILE}`);
   console.log(`[server] listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   const lan = Object.values(require('node:os').networkInterfaces()).flat().filter((i: any) => i && i.family === 'IPv4' && !i.internal);
   for (const iface of lan as any[]) console.log(`[server] LAN access: http://${iface.address}:${PORT}`);

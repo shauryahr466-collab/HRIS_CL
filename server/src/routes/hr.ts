@@ -6,6 +6,7 @@ import { audit } from '../lib/audit';
 import { currentBsYearMonth, diffDays, isDateString } from '../lib/dates';
 import { employeeScope } from '../lib/scope';
 import { processAttendance } from '../services/attendance';
+import { assertDateUnlocked } from '../services/monthLock';
 import { bsYearChoices, bsYearFor, checkLeaveBalance, leaveBalances, leaveYearRange, saveLeaveBalance } from '../services/leaveBalances';
 import { broadcast } from '../realtime';
 
@@ -245,6 +246,7 @@ router.post('/force-attendance', requirePermission('force_attendance', 'create')
   const reason = str(req.body?.reason, 400);
   if (!employeeId || !get('SELECT id FROM employees WHERE id = ?', employeeId)) throw badRequest('Select a valid employee');
   if (!isDateString(workDate)) throw badRequest('A valid date is required');
+  assertDateUnlocked(workDate);
   if (!reason) throw badRequest('A reason is mandatory for a force attendance request');
   const inTime = optStr(req.body?.inTime, 8);
   const outTime = optStr(req.body?.outTime, 8);

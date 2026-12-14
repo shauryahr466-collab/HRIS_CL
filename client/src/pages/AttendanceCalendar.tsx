@@ -11,7 +11,9 @@ import {
 } from '../bs';
 import { useFetch, useRealtime } from '../hooks';
 import { displayLabel } from '../attendanceCodes';
-import { Button, Card, Input, Notice, PageHeader, Select, Spinner } from '../ui';
+import { Button, Card, Input, Modal, Notice, PageHeader, Select, Spinner, TextArea, useToast } from '../ui';
+import { useAuth } from '../auth';
+import { api } from '../api';
 
 const WEEKDAYS = [
   { ne: 'आइत', short: 'आ', en: 'SUN' },
@@ -107,12 +109,27 @@ function monthShift(period: { year: number; month: number }, delta: number) {
 }
 
 export default function AttendanceCalendar() {
+  const toast = useToast();
+  const { has } = useAuth();
+  const canEdit = has('reconciliation', 'edit');
   /** null = server default (first employee in scope); [] = the user cleared the list. */
   const [picked, setPicked] = useState<number[] | null>(null);
   const [period, setPeriod] = useState(() => currentBsYearMonth());
   const [pickerOpen, setPickerOpen] = useState(false);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const meta = useFetch<any>('/employees/options');
+  const [shiftRow, setShiftRow] = useState<any>(null);
+  const [shiftId, setShiftId] = useState('');
+  const [otRow, setOtRow] = useState<any>(null);
+  const [otHours, setOtHours] = useState('0');
+  const [otMinutes, setOtMinutes] = useState('0');
+  const [otReason, setOtReason] = useState('');
+  const [forceRow, setForceRow] = useState<any>(null);
+  const [forceIn, setForceIn] = useState('');
+  const [forceOut, setForceOut] = useState('');
+  const [forceCode, setForceCode] = useState('P');
+  const [forceReason, setForceReason] = useState('');
   const [requestSearch, setRequestSearch] = useState('');
   const [requestKind, setRequestKind] = useState('all');
   const [requestStatus, setRequestStatus] = useState('all');
@@ -216,6 +233,39 @@ export default function AttendanceCalendar() {
   if (!data) return null;
 
   const selectedDay = selectedDate ? cells.find((c) => c.date === selectedDate) : null;
+  const singleEmployeeId = data?.employee?.id;
+
+  async function saveShift() {
+    if (!shiftRow) return;
+    if (!shiftId) { toast.error('Select a shift'); return; }
+    try {
+      await api.post('/attendance/recon/correct', { employeeId: shiftRow.employeeId, workDate: shiftRow.date, shiftId: Number(shiftId), reason: 'Shift changed from calendar' });
+      toast.success(`Shift saved`);
+      setShiftRow(null);
+      reload();
+    } catch (err: any) { toast.error(err?.message ?? 'Could not change shift'); }
+  }
+  async function saveSupervisorOt() {
+    if (!otRow) return;
+    if (!otReason.trim()) { toast.error('A remark is required'); return; }
+    const minutes = Math.round(Number(otHours) * 60 + Number(otMinutes));
+    try {
+      await api.post('/attendance/recon/correct', { employeeId: otRow.employeeId, workDate: otRow.date, otMinutes: minutes, reason: otReason });
+      toast.success(`Supervisor OT saved: ${otHours}h ${otMinutes}m`);
+      setOtRow(null);
+      reload();
+    } catch (err: any) { toast.error(err?.message ?? 'Could not save supervisor OT'); }
+  }
+  async function saveForce() {
+    if (!forceRow) return;
+    if (!forceReason.trim()) { toast.error('A reason is required'); return; }
+    try {
+      await api.post('/attendance/recon/correct', { employeeId: forceRow.employeeId, workDate: forceRow.date, statusCode: forceCode, firstIn: forceIn || undefined, lastOut: forceOut || undefined, reason: forceReason });
+      toast.success(`Force attendance saved`);
+      setForceRow(null);
+      reload();
+    } catch (err: any) { toast.error(err?.message ?? 'Could not force attendance'); }
+  }
 
   return (
     <div className="stack">
@@ -377,7 +427,7 @@ export default function AttendanceCalendar() {
                       ? `In ${cell.firstIn ?? '—'} · Out ${cell.lastOut ?? '—'}`
                       : '',
                     cell.workedMinutes ? `Worked ${hours(cell.workedMinutes)}` : '',
-                    cell.otMinutes ? `OT ${hours(cell.otMinutes)}` : '',
+                    cell.otMinutes ? `OT ${cell.otMinutes} (${(cell.otMinutes / 60).toFixed(2)})` : '',
                     cell.lateMinutes ? `Late ${cell.lateMinutes} min` : '',
                     cell.earlyMinutes ? `Early ${cell.earlyMinutes} min` : '',
                     cell.remarks ?? '',
@@ -401,6 +451,7 @@ export default function AttendanceCalendar() {
                         <span className="att-ad-day" title={`${cell.date} (AD)`}>
                           {cell.adDay}
                         </span>
+                        {cell.changed ? <span title="Changed">✎</span> : null}
                       </div>
 
                       {single ? (
@@ -420,7 +471,7 @@ export default function AttendanceCalendar() {
                               <span>Out {cell.lastOut ?? '—'}</span>
                             </div>
                           ) : null}
-                          {cell.otMinutes > 0 ? <div className="att-chip att-ot">OT {hours(cell.otMinutes)}</div> : null}
+                          {cell.otMinutes > 0 ? <div className="att-chip att-ot">OT {cell.otMinutes} ({(cell.otMinutes / 60).toFixed(2)})</div> : null}
                           {cell.lateMinutes > 0 ? <div className="att-chip att-late">Late {cell.lateMinutes}m</div> : null}
                           {cell.earlyMinutes > 0 ? (
                             <div className="att-chip att-late">Early {cell.earlyMinutes}m</div>
@@ -444,7 +495,7 @@ export default function AttendanceCalendar() {
                             {cell.counts.holiday ? <span className="att-mchip h">{cell.counts.holiday}PH</span> : null}
                             {cell.counts.late ? <span className="att-mchip late">{cell.counts.late} late</span> : null}
                           </div>
-                          {cell.otMinutes > 0 ? <div className="att-multi-ot">OT {hours(cell.otMinutes)}</div> : null}
+                          {cell.otMinutes > 0 ? <div className="att-multi-ot">OT {cell.otMinutes} ({(cell.otMinutes / 60).toFixed(2)})</div> : null}
                         </>
                       )}
 
@@ -538,11 +589,19 @@ export default function AttendanceCalendar() {
                       <span>In <b>{entry.firstIn ?? '—'}</b></span>
                       <span>Out <b>{entry.lastOut ?? '—'}</b></span>
                       <span>Worked <b>{hours(entry.workedMinutes)}</b></span>
-                      <span>OT <b>{hours(entry.otMinutes)}</b></span>
+                      <span>OT <b>{entry.otMinutes} ({(entry.otMinutes / 60).toFixed(2)})</b></span>
                       <span>Late <b>{entry.lateMinutes} min</b></span>
                       <span>Early <b>{entry.earlyMinutes} min</b></span>
                     </div>
                     {entry.remarks ? <p className="small cal-entry-remarks">{entry.remarks}</p> : null}
+                    {single && canEdit ? (
+                      <div className="row" style={{ gap: 4, marginTop: 6 }}>
+                        <Button size="sm" onClick={() => { setShiftRow({ employeeId: entry.employeeId, date: selectedDay.date, shift: entry.shiftCode }); setShiftId(''); }}>Shift</Button>
+                        <Button size="sm" onClick={() => { setOtRow({ employeeId: entry.employeeId, date: selectedDay.date, ot: entry.otMinutes }); setOtHours(String(Math.floor(entry.otMinutes / 60))); setOtMinutes(String(entry.otMinutes % 60)); setOtReason(''); }}>Supervisor OT</Button>
+                        <Button size="sm" onClick={() => { setForceRow({ employeeId: entry.employeeId, date: selectedDay.date }); setForceIn(entry.firstIn ?? ''); setForceOut(entry.lastOut ?? ''); setForceCode('P'); setForceReason(''); }}>Force</Button>
+                      </div>
+                    ) : null}
+                    {entry.changedBy ? <p className="small muted">Changed by {entry.changedBy} at {entry.changedAt}: {entry.changeReason}</p> : null}
                     {entry.requests.length ? (
                       <div className="cal-day-requests">
                         {entry.requests.map((r: any) => (
@@ -654,7 +713,7 @@ export default function AttendanceCalendar() {
             {bsMonthName(bsMonth - 1, 'ne')} {toNepaliDigits(bsYear)} · Month summary
           </h2>
           <span className="muted small">
-            Marked {summary?.marked ?? 0} / {totalDays} · Final OT {hours(summary?.otMinutes ?? 0)} · Worked{' '}
+            Marked {summary?.marked ?? 0} / {totalDays} · Final OT {summary?.otMinutes ?? 0} ({((summary?.otMinutes ?? 0) / 60).toFixed(2)}) · Worked{' '}
             {hours(summary?.workedMinutes ?? 0)}
           </span>
         </div>
@@ -708,7 +767,7 @@ export default function AttendanceCalendar() {
                       <td className="num">{row.leave}</td>
                       <td className="num">{row.late}</td>
                       <td className="num">{hours(row.workedMinutes)}</td>
-                      <td className="num">{hours(row.otMinutes)}</td>
+                      <td className="num">{row.otMinutes} ({(row.otMinutes / 60).toFixed(2)})</td>
                     </tr>
                   ))}
                 </tbody>
@@ -726,6 +785,34 @@ export default function AttendanceCalendar() {
           ))}
         </div>
       </Card>
+
+      <Modal open={!!shiftRow} title="Change shift" onClose={() => setShiftRow(null)} footer={<><Button onClick={() => setShiftRow(null)}>Cancel</Button><Button variant="primary" onClick={saveShift}>Save</Button></>}>
+        <div className="stack">
+          {shiftRow ? <p className="small">{shiftRow.employeeId} · {bsDateLabel(shiftRow.date)} ({shiftRow.date})</p> : null}
+          <label className="field"><span className="field-label">Shift</span><Select value={shiftId} onChange={(e) => setShiftId(e.target.value)}><option value="">Select shift</option>{(meta.data?.shifts ?? []).map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></label>
+        </div>
+      </Modal>
+      <Modal open={!!otRow} title="Supervisor OT" onClose={() => setOtRow(null)} footer={<><Button onClick={() => setOtRow(null)}>Cancel</Button><Button variant="primary" onClick={saveSupervisorOt}>Save</Button></>}>
+        <div className="stack">
+          {otRow ? <p className="small">OT now {Math.round((otRow.ot ?? 0) / 60)}h {(otRow.ot ?? 0) % 60}m · {bsDateLabel(otRow.date)} ({otRow.date})</p> : null}
+          <div className="row" style={{ gap: 8 }}>
+            <label className="field"><span className="field-label">Hours</span><Input type="number" value={otHours} onChange={(e) => setOtHours(e.target.value)} /></label>
+            <label className="field"><span className="field-label">Minutes</span><Input type="number" value={otMinutes} onChange={(e) => setOtMinutes(e.target.value)} /></label>
+          </div>
+          <label className="field"><span className="field-label">Remark (required)</span><TextArea value={otReason} onChange={(e) => setOtReason(e.target.value)} /></label>
+        </div>
+      </Modal>
+      <Modal open={!!forceRow} title="Force attendance" onClose={() => setForceRow(null)} footer={<><Button onClick={() => setForceRow(null)}>Cancel</Button><Button variant="primary" onClick={saveForce}>Save</Button></>}>
+        <div className="stack">
+          {forceRow ? <p className="small">{bsDateLabel(forceRow.date)} ({forceRow.date})</p> : null}
+          <div className="row" style={{ gap: 8 }}>
+            <label className="field"><span className="field-label">In time</span><Input value={forceIn} onChange={(e) => setForceIn(e.target.value)} placeholder="HH:MM" /></label>
+            <label className="field"><span className="field-label">Out time</span><Input value={forceOut} onChange={(e) => setForceOut(e.target.value)} placeholder="HH:MM" /></label>
+          </div>
+          <label className="field"><span className="field-label">Code</span><Select value={forceCode} onChange={(e) => setForceCode(e.target.value)}>{(meta.data?.attendanceCodes ?? []).map((c: any) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</Select></label>
+          <label className="field"><span className="field-label">Reason (required)</span><TextArea value={forceReason} onChange={(e) => setForceReason(e.target.value)} /></label>
+        </div>
+      </Modal>
     </div>
   );
 }

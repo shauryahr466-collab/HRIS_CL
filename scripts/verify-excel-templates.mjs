@@ -285,10 +285,23 @@ async function main() {
       assert(saved, 'the new shift is missing from the shift master');
       assert(saved.grace_late_min === null && saved.grace_early_min === null, `stored grace is ${saved.grace_late_min}/${saved.grace_early_min}, expected null (inherit)`);
 
+      const device = await api('POST', '/devices', {
+        name: 'Grace proof device',
+        serialNumber: 'GRACE-PROOF',
+        protocol: 'push',
+        isEnabled: false,
+      });
+      const contractor = await api('POST', '/contractors', { code: 'GRACE', name: 'Grace Policy Contractor', isActive: true });
       const employee = await api('POST', '/employees', {
         empCode: 'GRACE-01',
         name: 'Grace Policy Verification',
         biometricId: '9502',
+        biometricDeviceId: device.id,
+        contractorId: contractor.id,
+        workLocation: 'Factory',
+        skillCategory: 'Unskilled',
+        idDocumentType: 'Citizenship',
+        idNumber: '12345',
         shiftId: shift.id,
       });
       await pushPunch('9502\t2026-12-01 09:10:00\t0\t1');

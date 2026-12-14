@@ -1,0 +1,38 @@
+emp_code,name,designation,unit_price,paid_days,expected_amount
+4042,Anirudra Yadav,Commander,41753.23,30,41753.23
+3536,Raj Kumar Pal,Shift Commander,39653.23,30,39653.23
+3523,Mahesh Thapa,Shift Commander,39653.23,17,22470.16
+3505,Ram Shrestha,Guard,39653.23,30,39653.23
+3528,Ram Kumar Rai,Guard,39653.23,28,37009.68
+3515,Hari Bahadur Jogi,Guard,39653.23,29,38331.46
+3512,Khadag Bahadur Thapa,Guard,39653.23,29,38331.46
+3516,Anil kumar Pasman,Guard,39653.23,30,39653.23
+3514,Prakash kumar Mahara,Guard,39653.23,21,27757.26
+3551,Binod Kumar Danuwar,Guard,39653.23,29,38331.46
+3538,Hast Bahadur Danuwar,Guard,39653.23,27,35687.91
+4028,Man Bahadur Rai,Guard,39653.23,24,31722.58
+4010,Dip Bahadur Khatri,Guard,39653.23,24,31722.58
+4031,Milan Khadka,Guard,39653.23,29,38331.46
+4003,Om Bahadur Ale Magar,Guard,39653.23,24,31722.58
+4045,Kamlesh Kumar Khang,Guard,39653.23,27,35687.91
+4050,Ram Kumar Yadav,Guard,39653.23,27,35687.91
+4052,Dil Bahadur Thapa,Guard,39653.23,29,38331.46
+3509,Ram Bahadur Pradhan,Guard,39653.23,12,15861.29
+4055,Tarni Pd Chaudhary,Guard,39653.23,28,37009.68
+4062,Vijay Kumar Mandal,Guard,39653.23,27,35687.91
+4065,Birendra Kumar Yadav,Guard,39653.23,28,37009.68
+4068,Kamal Pariyar,Guard,39653.23,26,34366.13
+4070,Om Narayan Yadav,Guard,39653.23,27,35687.91
+4071,Rabin Kumar Danuwar,Guard,39653.23,26,34366.13
+4079,Sanjay kumar Yadav,Guard,39653.23,18,23791.94
+4080,Om Prakash Bhattrai,Guard,39653.23,23,30400.81
+4081,Rajdev Kumar,Guard,39653.23,30,39653.23
+4001,Nabraj Rai,Guard,39653.23,26,34366.13
+4082,Kamal Rai,Guard,39653.23,27,35687.91
+3508,Lal Bahadur Danuwar,Guard,39653.23,26,34366.13
+4083,Suntosh Kumar Das,Guard,39653.23,26,34366.13
+4086,Tap  Bdr. Tamang,Guard,39653.23,22,29079.04
+4087,Damber Napali,Guard,39653.23,27,35687.91
+4089,Jogindra Chaudhary,Guard,39653.23,25,33044.36
+4091,Rawat Bdr. Magar,Guard,39653.23,26,34366.13
+4094,Dhyan Bar.Rai,Guard,39653.23,28,37009.68

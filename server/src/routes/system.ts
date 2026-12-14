@@ -128,6 +128,8 @@ router.get('/settings', requirePermission('settings', 'view'), ah((_req, res) =>
 const NUMERIC_SETTINGS = new Set([
   'default_grace_late', 'default_grace_early', 'attendance_processing_days', 'backup_interval_hours',
   'backup_retention', 'session_hours', 'late_early_report_threshold', 'initial_sync_days',
+  'device_sync_interval_minutes',
+  'time_tolerance_minutes',
 ]);
 const BOOLEAN_SETTINGS = new Set(['workflow_supervisor', 'workflow_hod', 'workflow_hr', 'backup_auto_enabled']);
 const JSON_SETTINGS = new Set(['muster_signatories']);
@@ -136,6 +138,8 @@ const ALLOWED_SETTINGS = new Set([
   'work_on_weekly_off_status', 'holiday_work_status', 'attendance_processing_days', 'workflow_supervisor',
   'workflow_hod', 'workflow_hr', 'backup_auto_enabled', 'backup_interval_hours', 'backup_retention',
   'backup_time', 'session_hours', 'muster_signatories', 'late_early_report_threshold', 'initial_sync_days',
+  'device_sync_interval_minutes',
+  'time_tolerance_minutes',
 ]);
 
 router.put('/settings', requirePermission('settings', 'configure'), ah((req, res) => {

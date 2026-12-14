@@ -909,4 +909,535 @@ CREATE TABLE contractor_rules (
 CREATE INDEX ix_contractor_rules_contractor ON contractor_rules(contractor_id);
 `,
   },
+  {
+    id: 14,
+    name: 'attendance_rule_provenance',
+    sql: `
+-- Which rule produced each calculated day, and the values that were used. Old
+-- rows keep NULL and are shown as "not calculated with rules". No attendance
+-- punch or old status is rewritten by this migration.
+ALTER TABLE attendance_daily ADD COLUMN rule_id INTEGER REFERENCES contractor_rules(id);
+ALTER TABLE attendance_daily ADD COLUMN rule_source TEXT;
+ALTER TABLE attendance_daily ADD COLUMN rule_snapshot_json TEXT;
+ALTER TABLE attendance_daily ADD COLUMN paid_factor REAL;
+ALTER TABLE attendance_daily ADD COLUMN rule_warning TEXT;
+`,
+  },
+  {
+    id: 15,
+    name: 'attendance_month_locks',
+    sql: `
+-- One lock per AD year and month. While status is 'locked', no correction,
+-- bulk force attendance or reprocessing may change a day in that month.
+-- Unlocking keeps who and when in the row and in the audit trail.
+CREATE TABLE attendance_month_locks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  year INTEGER NOT NULL,
+  month INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+  status TEXT NOT NULL DEFAULT 'locked' CHECK (status IN ('locked','unlocked')),
+  locked_by INTEGER REFERENCES users(id),
+  locked_at TEXT,
+  unlock_reason TEXT,
+  unlocked_by INTEGER REFERENCES users(id),
+  unlocked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (year, month)
+);
+CREATE INDEX ix_attendance_month_locks_period ON attendance_month_locks(year, month, status);
+`,
+  },
+  {
+    id: 16,
+    name: 'contractor_claims_and_mappings',
+    sql: `
+-- The contractor's own monthly attendance sheet. One latest claim per
+-- contractor and AD month; a new upload replaces the rows of that claim after
+-- full validation. The saved mapping means the next upload needs no mapping.
+CREATE TABLE contractor_claim_mappings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL UNIQUE REFERENCES contractors(id) ON DELETE CASCADE,
+  mapping_json TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE contractor_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL REFERENCES contractors(id) ON DELETE CASCADE,
+  year INTEGER NOT NULL,
+  month INTEGER NOT NULL CHECK (month BETWEEN 1 AND 12),
+  file_name TEXT NOT NULL,
+  sheet_name TEXT,
+  row_count INTEGER NOT NULL DEFAULT 0,
+  uploaded_by INTEGER REFERENCES users(id),
+  uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (contractor_id, year, month)
+);
+CREATE INDEX ix_contractor_claims_period ON contractor_claims(year, month, contractor_id);
+
+CREATE TABLE contractor_claim_rows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  claim_id INTEGER NOT NULL REFERENCES contractor_claims(id) ON DELETE CASCADE,
+  employee_id INTEGER NOT NULL REFERENCES employees(id),
+  emp_code_raw TEXT NOT NULL,
+  employee_name_raw TEXT,
+  work_date TEXT NOT NULL,
+  status_code TEXT NOT NULL,
+  first_in TEXT,
+  last_out TEXT,
+  ot_minutes INTEGER,
+  paid_days REAL,
+  raw_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (claim_id, employee_id, work_date)
+);
+CREATE INDEX ix_contractor_claim_rows_date ON contractor_claim_rows(claim_id, work_date);
+CREATE INDEX ix_contractor_claim_rows_emp ON contractor_claim_rows(employee_id, work_date);
+`,
+  },
+  {
+    id: 17,
+    name: 'module3_shift_master_and_contractor_settings',
+    sql: `
+-- Guide shifts: General 08:00-17:00 plus A, B and C. Existing shifts are kept.
+INSERT OR IGNORE INTO shifts (code, name, start_time, end_time, break_minutes, min_hours, grace_late_min, grace_early_min, is_overnight, ot_after_minutes, weekly_offs, in_buffer_minutes, out_buffer_minutes)
+VALUES ('GENERAL', 'General Shift', '08:00', '17:00', 60, 8, 15, 0, 0, 30, '6', 60, 60);
+
+-- Contractor settings: new fields for Module 3. Old columns stay in place and
+-- keep their values. New fields get safe defaults. Nothing is recalculated here.
+ALTER TABLE contractor_rules ADD COLUMN weekly_off_days TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE contractor_rules ADD COLUMN holiday_calendar TEXT;
+ALTER TABLE contractor_rules ADD COLUMN ot_rate_basis TEXT NOT NULL DEFAULT 'basic' CHECK (ot_rate_basis IN ('basic','gross','daily_wage'));
+ALTER TABLE contractor_rules ADD COLUMN ot_daily_limit_hours REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN ot_approval_role TEXT NOT NULL DEFAULT 'hr';
+ALTER TABLE contractor_rules ADD COLUMN daily_wage_rate REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN wage_basis TEXT NOT NULL DEFAULT 'calendar' CHECK (wage_basis IN ('calendar','paid_days'));
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_pf INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_esi INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_bonus INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_service_charge INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_gst INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE contractor_rules ADD COLUMN paid_leave_days_per_year INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN sick_leave_days_per_year INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN leave_allowed_before_unpaid INTEGER NOT NULL DEFAULT 0;
+
+-- Map old weekly off pay into the new day list as a safe default (Saturday).
+UPDATE contractor_rules SET weekly_off_days = '[6]' WHERE weekly_off_days = '[]' OR weekly_off_days IS NULL;
+`,
+  },
+  {
+    id: 18,
+    name: 'module3_holiday_calendar',
+    sql: `
+ALTER TABLE holidays ADD COLUMN name_np TEXT;
+ALTER TABLE holidays ADD COLUMN name_en TEXT;
+ALTER TABLE holidays ADD COLUMN locations TEXT NOT NULL DEFAULT 'All';
+UPDATE holidays SET name_en = name WHERE name_en IS NULL;
+UPDATE holidays SET locations = 'All' WHERE locations IS NULL OR locations = '';
+`,
+  },
+  {
+    id: 19,
+    name: 'module3_weekly_off',
+    sql: `
+ALTER TABLE employees ADD COLUMN weekly_off_days TEXT NOT NULL DEFAULT '[]';
+`,
+  },
+  {
+    id: 20,
+    name: 'ot_approver_level',
+    sql: `
+ALTER TABLE contractor_rules ADD COLUMN ot_approver_level TEXT NOT NULL DEFAULT 'HR Administrator';
+`,
+  },
+  {
+    id: 21,
+    name: 'module4_users_scope',
+    sql: `
+ALTER TABLE users ADD COLUMN scope_contractors TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE users ADD COLUMN scope_locations TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE users ADD COLUMN scope_departments TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE users ADD COLUMN failed_login_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN locked_until TEXT;
+CREATE TABLE IF NOT EXISTS login_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL,
+  user_id INTEGER,
+  ip TEXT,
+  result TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS employee_change_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL,
+  requested_by INTEGER NOT NULL,
+  field_name TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by INTEGER,
+  reviewed_at TEXT,
+  remarks TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`,
+  },
+  {
+    id: 22,
+    name: 'module5_contractor_bills',
+    sql: `
+CREATE TABLE IF NOT EXISTS contractor_bills (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL,
+  bs_year INTEGER NOT NULL,
+  bs_month INTEGER NOT NULL,
+  ad_from TEXT NOT NULL,
+  ad_to TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Draft',
+  worker_count INTEGER NOT NULL DEFAULT 0,
+  total_days REAL NOT NULL DEFAULT 0,
+  total_ot_hours REAL NOT NULL DEFAULT 0,
+  grand_total REAL NOT NULL DEFAULT 0,
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS contractor_bill_status_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bill_id INTEGER NOT NULL,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  changed_by INTEGER,
+  changed_at TEXT NOT NULL DEFAULT (datetime('now')),
+  remarks TEXT
+);
+CREATE TABLE IF NOT EXISTS contractor_bill_workers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bill_id INTEGER NOT NULL,
+  employee_id INTEGER NOT NULL,
+  paid_days REAL NOT NULL DEFAULT 0,
+  ot_hours REAL NOT NULL DEFAULT 0,
+  basic REAL NOT NULL DEFAULT 0,
+  ot_amount REAL NOT NULL DEFAULT 0,
+  pf REAL NOT NULL DEFAULT 0,
+  esi REAL NOT NULL DEFAULT 0,
+  bonus REAL NOT NULL DEFAULT 0,
+  service_charge REAL NOT NULL DEFAULT 0,
+  gst REAL NOT NULL DEFAULT 0,
+  total REAL NOT NULL DEFAULT 0,
+  biometric_days REAL,
+  hr_days REAL,
+  claim_days REAL
+);
+`,
+    },
+  {
+    id: 23,
+    name: 'ssf_instead_of_pf_esi',
+    sql: `
+-- Company uses SSF only. PF and ESI switches default off for every contractor.
+-- Existing rules that had PF or ESI on are switched off here; the columns stay
+-- in the database for old data but the app no longer uses them.
+UPDATE contractor_rules SET bill_includes_pf = 0, bill_includes_esi = 0;
+
+-- SSF and gratuity settings per contractor.
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_ssf_employee INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_ssf_employer INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_gratuity INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN ssf_employee_percent REAL NOT NULL DEFAULT 11;
+ALTER TABLE contractor_rules ADD COLUMN ssf_employer_percent REAL NOT NULL DEFAULT 20;
+ALTER TABLE contractor_rules ADD COLUMN gratuity_percent REAL NOT NULL DEFAULT 8.33;
+
+-- SSF and gratuity amounts per bill worker.
+ALTER TABLE contractor_bill_workers ADD COLUMN ssf_employee REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_bill_workers ADD COLUMN ssf_employer REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_bill_workers ADD COLUMN gratuity REAL NOT NULL DEFAULT 0;
+`,
+  },
+  {
+    id: 25,
+    name: 'employee_required_hours_and_sandwich',
+    sql: `
+ALTER TABLE employees ADD COLUMN required_hours_per_day REAL;
+ALTER TABLE contractor_rules ADD COLUMN sandwich_weekly_off INTEGER NOT NULL DEFAULT 1;
+`,
+  },
+  {
+    id: 26,
+    name: 'contractor_worker_sheet_fields',
+    sql: `
+ALTER TABLE employees ADD COLUMN monthly_gross REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN weekly_off_day TEXT;
+ALTER TABLE employees ADD COLUMN asl REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN days_in_month INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE employees ADD COLUMN working_hours REAL NOT NULL DEFAULT 8;
+ALTER TABLE employees ADD COLUMN payable_days REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN ot_hours REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN adj_hours REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN adj_amount REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN gate_pass_hours REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN allowances REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN advance REAL NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN bank_name TEXT;
+ALTER TABLE employees ADD COLUMN account_name TEXT;
+ALTER TABLE employees ADD COLUMN account_number TEXT;
+ALTER TABLE employees ADD COLUMN pan_number TEXT;
+ALTER TABLE employees ADD COLUMN ssf_name TEXT;
+ALTER TABLE employees ADD COLUMN ssf_number TEXT;
+ALTER TABLE employees ADD COLUMN nationality TEXT;
+ALTER TABLE employees ADD COLUMN marital_status TEXT;
+ALTER TABLE employees ADD COLUMN ssf_implemented INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE employees ADD COLUMN centre_code TEXT;
+ALTER TABLE employees ADD COLUMN centre_name TEXT;
+ALTER TABLE employees ADD COLUMN field_department TEXT;
+`,
+  },
+  {
+    id: 27,
+    name: 'expanded_attendance_codes',
+    sql: `
+INSERT OR IGNORE INTO attendance_codes (code, name, category, is_present, is_paid, paid_factor, color, sort_order) VALUES
+  ('PPH', 'Present on Paid Holiday', 'present', 1, 1, 1, '#0ea5e9', 8),
+  ('P+OT', 'Present with OT', 'present', 1, 1, 1, '#22c55e', 9),
+  ('PWO', 'Present on Weekly Off', 'present', 1, 1, 1, '#16a34a', 10),
+  ('HD', 'Half Day', 'present', 1, 1, 0.5, '#ca8a04', 11),
+  ('A.WO', 'Absent on Weekly Off', 'absent', 0, 0, 0, '#ef4444', 12),
+  ('G.WO', 'Granted Weekly Off', 'off', 1, 1, 1, '#64748b', 13),
+  ('FW', 'Festival / Weekly Off', 'off', 1, 1, 1, '#64748b', 14),
+  ('OT', 'Overtime Only', 'duty', 0, 0, 0, '#f59e0b', 15),
+  ('OD', 'On Duty', 'duty', 1, 1, 1, '#3b82f6', 16),
+  ('OSBL', 'Off Site Business Leave', 'duty', 1, 1, 1, '#3b82f6', 17),
+  ('TMSBL', 'Time Missed Business Leave', 'duty', 1, 1, 1, '#3b82f6', 18),
+  ('SBL', 'Sick Business Leave', 'leave', 1, 1, 1, '#06b6d4', 19),
+  ('ASL', 'Absent Sick Leave', 'leave', 0, 0, 0, '#ef4444', 20),
+  ('NPD', 'No Pay Day', 'absent', 0, 0, 0, '#ef4444', 21),
+  ('TDM', 'Time Deduction Missed', 'absent', 0, 0, 0, '#ef4444', 22),
+  ('CSL', 'Casual Sick Leave', 'leave', 1, 1, 1, '#06b6d4', 23),
+  ('WH', 'Weekly Holiday', 'off', 1, 1, 1, '#64748b', 24),
+  ('R', 'Replacement Day', 'present', 1, 1, 1, '#22c55e', 25);
+UPDATE attendance_codes SET is_active = 1 WHERE code IN ('P','A','WO','PH','PPH','P+OT','PWO','HD','A.WO','G.WO','FW','OT','OD','OSBL','TMSBL','SBL','ASL','NPD','TDM','CSL','WH','R','H','L','FP');
+`,
+  },
+  {
+    id: 28,
+    name: 'bill_divisor_and_vat',
+    sql: `
+ALTER TABLE contractor_rules ADD COLUMN bill_divisor TEXT NOT NULL DEFAULT '30' CHECK (bill_divisor IN ('30','month'));
+ALTER TABLE contractor_rules ADD COLUMN bill_includes_vat INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN vat_percent REAL NOT NULL DEFAULT 13;
+ALTER TABLE contractor_bills ADD COLUMN subtotal REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_bills ADD COLUMN vat REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_bills ADD COLUMN vat_percent REAL NOT NULL DEFAULT 0;
+`,
+  },
+  {
+    id: 29,
+    name: 'employee_pay_basis',
+    sql: `
+ALTER TABLE employees ADD COLUMN pay_basis TEXT NOT NULL DEFAULT 'punch' CHECK (pay_basis IN ('punch','fixed_monthly'));
+ALTER TABLE employees ADD COLUMN fixed_pay_days REAL NOT NULL DEFAULT 30;
+`,
+  },
+  {
+    id: 30,
+    name: 'basic_wage_and_arrears',
+    sql: `
+ALTER TABLE employees ADD COLUMN basic_wage REAL NOT NULL DEFAULT 12170;
+CREATE TABLE IF NOT EXISTS contractor_bill_arrears (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bill_id INTEGER NOT NULL REFERENCES contractor_bills(id) ON DELETE CASCADE,
+  employee_id INTEGER NOT NULL REFERENCES employees(id),
+  amount REAL NOT NULL DEFAULT 0,
+  source_bs_year INTEGER,
+  source_bs_month INTEGER,
+  carried_by INTEGER REFERENCES users(id),
+  carried_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_contractor_bill_arrears_bill ON contractor_bill_arrears(bill_id, employee_id);
+`,
+  },
+  {
+    id: 24,
+    name: 'supervisor_ot_and_bio_ot',
+    sql: `
+-- Keep the biometric OT when a supervisor overrides it.
+ALTER TABLE attendance_daily ADD COLUMN bio_ot_minutes INTEGER;
+UPDATE attendance_daily SET bio_ot_minutes = ot_minutes WHERE bio_ot_minutes IS NULL;
+`,
+  },
+  {
+    id: 31,
+    name: 'invoice_service_charge',
+    sql: `
+ALTER TABLE contractor_rules ADD COLUMN invoice_service_charge_percent REAL NOT NULL DEFAULT 6.5;
+ALTER TABLE contractor_bills ADD COLUMN service_charge REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_bills ADD COLUMN service_charge_percent REAL NOT NULL DEFAULT 0;
+`,
+  },
+  {
+    id: 32,
+    name: 'per_employee_unit_price_and_global_service_charge',
+    sql: `
+-- Global Security bills one line per employee at that employee's own monthly unit price.
+ALTER TABLE employees ADD COLUMN unit_price REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_rules ADD COLUMN unit_price REAL NOT NULL DEFAULT 0;
+ALTER TABLE contractor_bill_workers ADD COLUMN unit_price REAL NOT NULL DEFAULT 0;
+-- The invoice service charge is per contractor: 6.5% for ISTS, 0 for Global Security.
+UPDATE contractor_rules SET invoice_service_charge_percent = 0
+ WHERE contractor_id IN (SELECT id FROM contractors WHERE code = 'GSS');
+`,
+  },
+  {
+    id: 33,
+    name: 'contractor_designation_rates',
+    sql: `
+-- One rate per designation for each contractor. Global Security uses Commander,
+-- Shift Commander and Guard. Two of the three share an amount, but each stays
+-- a separate editable row.
+CREATE TABLE contractor_designation_rates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL REFERENCES contractors(id) ON DELETE CASCADE,
+  designation TEXT NOT NULL,
+  rate REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (contractor_id, designation)
+);
+INSERT OR IGNORE INTO contractor_designation_rates (contractor_id, designation, rate)
+  SELECT id, 'Commander', 41753.23 FROM contractors WHERE code = 'GSS';
+INSERT OR IGNORE INTO contractor_designation_rates (contractor_id, designation, rate)
+  SELECT id, 'Shift Commander', 39653.23 FROM contractors WHERE code = 'GSS';
+INSERT OR IGNORE INTO contractor_designation_rates (contractor_id, designation, rate)
+  SELECT id, 'Guard', 39653.23 FROM contractors WHERE code = 'GSS';
+-- Keep the designation on each stored bill line for the print and export.
+ALTER TABLE contractor_bill_workers ADD COLUMN designation TEXT;
+`,
+  },
+  {
+    id: 34,
+    name: 'overtime_supervisor_entered',
+    sql: `
+-- A supervisor OT figure exists only when a person entered one. Rows approved
+-- without that entry keep bio OT as the final figure and show no sup' figure.
+ALTER TABLE overtime_recon ADD COLUMN supervisor_entered INTEGER NOT NULL DEFAULT 1;
+`,
+  },
+  {
+    id: 35,
+    name: 'sync_log_user',
+    sql: `
+-- Who started a sync run: a user, or the schedule when nobody is named.
+ALTER TABLE device_sync_logs ADD COLUMN user_id INTEGER;
+ALTER TABLE device_sync_logs ADD COLUMN username TEXT;
+`,
+  },
+  {
+    id: 36,
+    name: 'attendance_sheets',
+    sql: `
+-- One attendance sheet for the whole factory per BS month and contractor.
+-- A second upload of the same month replaces the current sheet; the earlier
+-- one stays in this table as history (is_current = 0).
+CREATE TABLE attendance_sheets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL REFERENCES contractors(id),
+  bs_year INTEGER NOT NULL,
+  bs_month INTEGER NOT NULL,
+  file_name TEXT,
+  sheet_name TEXT,
+  stored_path TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  username TEXT,
+  uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+  row_count INTEGER NOT NULL DEFAULT 0,
+  matched INTEGER NOT NULL DEFAULT 0,
+  unmatched INTEGER NOT NULL DEFAULT 0,
+  bad_dates INTEGER NOT NULL DEFAULT 0,
+  is_current INTEGER NOT NULL DEFAULT 1,
+  replaced_by INTEGER,
+  mapping_json TEXT
+);
+CREATE INDEX ix_attendance_sheets_period ON attendance_sheets(contractor_id, bs_year, bs_month, is_current);
+
+CREATE TABLE attendance_sheet_rows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sheet_id INTEGER NOT NULL REFERENCES attendance_sheets(id) ON DELETE CASCADE,
+  row_no INTEGER NOT NULL,
+  emp_code TEXT,
+  employee_id INTEGER REFERENCES employees(id),
+  employee_name TEXT,
+  work_date TEXT,
+  shift TEXT,
+  in_time TEXT,
+  out_time TEXT,
+  remarks TEXT,
+  status TEXT NOT NULL DEFAULT 'matched'
+);
+CREATE INDEX ix_attendance_sheet_rows_sheet ON attendance_sheet_rows(sheet_id, row_no);
+`,
+  },
+  {
+    id: 37,
+    name: 'cross_verification',
+    sql: `
+-- The sheet may carry an OT figure per row, so it can be compared with the machine.
+ALTER TABLE attendance_sheet_rows ADD COLUMN ot_minutes INTEGER;
+
+-- One review per employee-day. A flagged day is never fixed automatically; a
+-- person accepts the machine, accepts the sheet, or ignores it, with a reason.
+CREATE TABLE cross_verification_reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL REFERENCES contractors(id),
+  employee_id INTEGER NOT NULL REFERENCES employees(id),
+  work_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','under_review','resolved','ignored')),
+  resolution TEXT,
+  flags TEXT,
+  remark TEXT,
+  resolved_by INTEGER REFERENCES users(id),
+  resolved_by_name TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (employee_id, work_date)
+);
+CREATE INDEX ix_cross_verification_period ON cross_verification_reviews(contractor_id, work_date, status);
+`,
+  },
+  {
+    id: 38,
+    name: 'bill_conclusions',
+    sql: `
+-- One conclusion per contractor and BS month: what the check changed in the
+-- bill. Sign-off order is Draft -> Reviewed -> Locked; Disputed is also allowed.
+CREATE TABLE bill_conclusions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contractor_id INTEGER NOT NULL REFERENCES contractors(id),
+  bs_year INTEGER NOT NULL,
+  bs_month INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'Draft' CHECK (status IN ('Draft','Reviewed','Locked','Disputed')),
+  reviewed_by INTEGER REFERENCES users(id),
+  reviewed_by_name TEXT,
+  reviewed_at TEXT,
+  reviewed_remark TEXT,
+  locked_by INTEGER REFERENCES users(id),
+  locked_by_name TEXT,
+  locked_at TEXT,
+  locked_remark TEXT,
+  disputed_by INTEGER REFERENCES users(id),
+  disputed_by_name TEXT,
+  disputed_at TEXT,
+  disputed_remark TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (contractor_id, bs_year, bs_month)
+);
+`,
+  },
 ];

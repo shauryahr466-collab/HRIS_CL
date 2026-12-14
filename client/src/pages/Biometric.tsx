@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, download, fmtDateTime, qs, today } from '../api';
 import { useDebounced, useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StatCard, Tabs, useToast } from '../ui';
-import { bsDateShort } from '../bs';
+import { bsDateLabel } from '../bs';
+import DashboardStrip from '../components/DashboardStrip';
 
 export default function Biometric() {
   const toast = useToast();
@@ -24,9 +26,11 @@ export default function Biometric() {
   const { data, loading, reload } = useFetch<any>(path);
   const unmatched = useFetch<any>(tab === 'unmatched' ? '/biometric/unmatched' : null, [tab]);
   const options = useFetch<any>('/employees/options');
+  const { data: strip } = useFetch<any>('/biometric/strip');
   const [mapRow, setMapRow] = useState<any>(null);
   const [mapEmployee, setMapEmployee] = useState('');
   const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => setPage(1), [from, to, deviceId, source, matched, debounced]);
 
@@ -49,10 +53,10 @@ export default function Biometric() {
   }
 
   const columns: Column<any>[] = [
-    { key: 'punch_time', header: 'Punch Date & Time (AD / BS)', render: (r) => (<span className="nowrap"><span className="mono">{r.punch_time}</span><br /><span className="small muted">{bsDateShort(r.punch_time)} BS</span></span>) },
+    { key: 'punch_time', header: 'Punch Date & Time (BS / AD)', render: (r) => (<span className="nowrap"><span className="mono">{bsDateLabel(String(r.punch_time).slice(0, 10))}</span><br /><span className="small muted">{r.punch_time}</span></span>) },
     { key: 'device_user_id', header: 'Device User ID' },
     { key: 'emp_code', header: 'Employee Code', render: (r) => r.emp_code ?? <span className="badge tone-amber">unmatched</span> },
-    { key: 'employee_name', header: 'Employee Name', render: (r) => r.employee_name ?? '—' },
+    { key: 'employee_name', header: 'Employee Name', render: (r) => (r.employee_id && r.employee_name ? <Link to={`/employees/${r.employee_id}`}>{r.employee_name}</Link> : r.employee_name ?? '—') },
     { key: 'device_name', header: 'Device', render: (r) => r.device_name ?? 'Excel import' },
     { key: 'punch_type', header: 'Punch Type' },
     { key: 'verify_type', header: 'Verify' },
@@ -62,11 +66,43 @@ export default function Biometric() {
 
   return (
     <div className="stack">
+      
+    <DashboardStrip items={strip ? [
+        { label: 'Punches today', value: strip.punchesToday, to: '/biometric' },
+        { label: 'No punch', value: strip.noPunch, to: '/biometric' },
+      ] : []} />
+
       <PageHeader
         title="Biometric Attendance Records"
         subtitle="Immutable raw punch data as received from devices. Corrections are made in Daily Reconciliation, never here."
         actions={
           <>
+            {has('devices', 'edit') ? (
+              <Button
+                loading={syncing}
+                onClick={async () => {
+                  setSyncing(true);
+                  try {
+                    const res = await api.post<any>('/devices/sync-all');
+                    const inserted = (res.results ?? []).reduce((a: number, r: any) => a + (r.inserted ?? 0), 0);
+                    const failed = (res.results ?? []).filter((r: any) => r.status === 'failed');
+                    if (failed.length) {
+                      toast.error(`Synced ${res.results.length} device(s), ${inserted} new record(s). Failed: ${failed.map((f: any) => f.deviceName).join(', ')}`);
+                    } else {
+                      toast.success(`Synced ${res.results.length} device(s), ${inserted} new record(s)`);
+                    }
+                    reload();
+                    devices.reload();
+                  } catch (err: any) {
+                    toast.error(err?.message ?? 'Sync failed');
+                  } finally {
+                    setSyncing(false);
+                  }
+                }}
+              >
+                Sync now
+              </Button>
+            ) : null}
             <Button onClick={() => download(`/export/raw-punches${qs({ from, to })}`, 'raw-punches.xlsx')}>Export</Button>
             {has('biometric', 'edit') ? (
               <Button onClick={async () => {

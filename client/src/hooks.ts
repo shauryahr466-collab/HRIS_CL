@@ -10,7 +10,9 @@ export function useFetch<T = any>(path: string | null, deps: unknown[] = []) {
   const reload = useCallback(async () => {
     if (!path) return;
     const id = ++reqId.current;
-    setLoading(true);
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const typing = !!active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || (active as any).isContentEditable);
+    if (!typing) setLoading(true);
     setError(null);
     try {
       const res = await api.get<T>(path);
@@ -18,7 +20,7 @@ export function useFetch<T = any>(path: string | null, deps: unknown[] = []) {
     } catch (err: any) {
       if (id === reqId.current) setError(err instanceof ApiError ? err.message : 'Failed to load data');
     } finally {
-      if (id === reqId.current) setLoading(false);
+      if (id === reqId.current && !typing) setLoading(false);
     }
   }, [path]);
 

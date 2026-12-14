@@ -4,6 +4,7 @@ import { audit } from '../lib/audit';
 import { badRequest, forbidden, HttpError, notFound } from '../lib/http';
 import { employeeScope } from '../lib/scope';
 import { broadcast } from '../realtime';
+import { assertDateUnlocked } from './monthLock';
 import type { AuthUser } from '../types';
 
 export type Stage = 'draft' | 'supervisor' | 'hod' | 'hr' | 'finalized';
@@ -92,10 +93,10 @@ function buildWhere(filters: Filters, user?: AuthUser) {
 
 const BASE_SELECT = `
   SELECT a.id, a.employee_id, a.work_date, a.status_code, a.first_in, a.last_out,
-         a.worked_minutes, a.ot_minutes, a.late_minutes, a.early_minutes, a.punch_count,
+         a.worked_minutes, a.ot_minutes, a.bio_ot_minutes, a.late_minutes, a.early_minutes, a.punch_count, a.shift_id,
          a.is_manual, a.is_force, a.is_locked, a.remarks, a.source,
          e.emp_code, e.name AS employee_name, e.designation, e.section,
-         d.name AS department, b.name AS branch, s.name AS shift, s.code AS shift_code,
+         d.name AS department, b.name AS branch, ct.name AS contractor, s.name AS shift, s.code AS shift_code,
          r.stage, r.remarks AS recon_remarks, r.reopen_reason,
          r.supervisor_at, r.hod_at, r.hr_at, r.finalized_at,
          us.full_name AS supervisor_name, uh.full_name AS hod_name,
@@ -104,6 +105,7 @@ const BASE_SELECT = `
     JOIN employees e ON e.id = a.employee_id
     LEFT JOIN departments d ON d.id = e.department_id
     LEFT JOIN branches b ON b.id = e.branch_id
+    LEFT JOIN contractors ct ON ct.id = e.contractor_id
     LEFT JOIN shifts s ON s.id = a.shift_id
     LEFT JOIN recon_daily r ON r.employee_id = a.employee_id AND r.work_date = a.work_date
     LEFT JOIN users us ON us.id = r.supervisor_by
@@ -176,14 +178,30 @@ export function correctAttendance(
   ip?: string,
 ) {
   if (!input.reason || !input.reason.trim()) throw badRequest('A reason is mandatory for every attendance correction');
-  const row = get<any>(
-    `SELECT a.*, r.is_locked AS recon_locked, r.stage
+  const scope = employeeScope(user, 'e');
+  const scopeParams: any[] = [input.employeeId];
+  let scopeSql = 'SELECT 1 AS ok FROM employees e WHERE e.id = ?';
+  if (scope.sql) { scopeSql += ' AND ' + scope.sql.replace(/^\s*AND\s*/, ''); scopeParams.push(...scope.params); }
+  if (!get(scopeSql, ...scopeParams)) throw forbidden('You do not have scope for this worker');
+  assertDateUnlocked(input.workDate);
+  const selectDay = `SELECT a.*, r.is_locked AS recon_locked, r.stage
        FROM attendance_daily a LEFT JOIN recon_daily r ON r.employee_id = a.employee_id AND r.work_date = a.work_date
-      WHERE a.employee_id = ? AND a.work_date = ?`,
-    input.employeeId,
-    input.workDate,
-  );
-  if (!row) throw notFound('Attendance record not found for this employee and date');
+      WHERE a.employee_id = ? AND a.work_date = ?`;
+  let row = get<any>(selectDay, input.employeeId, input.workDate);
+  if (!row) {
+    // A day with no stored attendance row can still be marked by an authorised
+    // user from the monthly grid. The reason and audit trail are the same.
+    const emp = get<{ id: number; shift_id: number | null }>('SELECT id, shift_id FROM employees WHERE id = ?', input.employeeId);
+    if (!emp) throw notFound('Employee not found');
+    run(
+      `INSERT INTO attendance_daily (employee_id, work_date, shift_id, status_code, punch_count, is_manual, source, updated_at)
+       VALUES (?, ?, ?, 'A', 0, 1, 'manual', datetime('now'))`,
+      input.employeeId,
+      input.workDate,
+      emp.shift_id,
+    );
+    row = get<any>(selectDay, input.employeeId, input.workDate);
+  }
   if (row.is_locked || row.recon_locked) {
     throw new HttpError(409, 'This day is finalized and locked. An authorised user must reopen it before correction.');
   }
@@ -198,9 +216,14 @@ export function correctAttendance(
     remarks: p.remarks !== undefined ? p.remarks : row.remarks,
     shift_id: p.shiftId ?? row.shift_id,
   };
+  if (p.otMinutes !== undefined && (row.bio_ot_minutes === null || row.bio_ot_minutes === undefined)) {
+    run(`UPDATE attendance_daily SET bio_ot_minutes = ? WHERE id = ?`, row.ot_minutes, row.id);
+    row.bio_ot_minutes = row.ot_minutes;
+  }
   if (next.status_code && !get('SELECT code FROM attendance_codes WHERE code = ?', next.status_code)) {
     throw badRequest(`Unknown attendance status code: ${next.status_code}`);
   }
+  const nextForce = next.status_code === 'FP' ? 1 : 0;
   let worked = row.worked_minutes;
   if (next.first_in && next.last_out) {
     const a = new Date(next.first_in.replace(' ', 'T')).getTime();
@@ -224,11 +247,12 @@ export function correctAttendance(
     if (String(row[field] ?? '') !== String(next[field] ?? '')) changes.push([field as string, row[field], next[field]]);
   }
   if (worked !== row.worked_minutes) changes.push(['worked_minutes', row.worked_minutes, worked]);
+  if (nextForce !== (row.is_force ?? 0)) changes.push(['is_force', row.is_force, nextForce]);
 
   tx(() => {
     run(
       `UPDATE attendance_daily SET status_code = ?, first_in = ?, last_out = ?, ot_minutes = ?, late_minutes = ?,
-         early_minutes = ?, remarks = ?, worked_minutes = ?, is_manual = 1, source = 'manual', updated_at = datetime('now')
+         early_minutes = ?, remarks = ?, worked_minutes = ?, is_force = ?, is_manual = 1, source = 'manual', updated_at = datetime('now')
        WHERE id = ?`,
       next.status_code,
       next.first_in,
@@ -238,6 +262,7 @@ export function correctAttendance(
       next.early_minutes,
       next.remarks,
       worked,
+      nextForce,
       row.id,
     );
     for (const [field, oldValue, newValue] of changes) {
@@ -384,6 +409,7 @@ export function approveAttendance(req: ApprovalRequest, user: AuthUser, ip?: str
 
 export function reopenAttendance(input: { employeeId: number; workDate: string; reason: string }, user: AuthUser, ip?: string) {
   if (!input.reason?.trim()) throw badRequest('A reason is mandatory when reopening a finalized day');
+  assertDateUnlocked(input.workDate);
   const recon = get<any>('SELECT * FROM recon_daily WHERE employee_id = ? AND work_date = ?', input.employeeId, input.workDate);
   if (!recon) throw notFound('Reconciliation record not found');
   if (!recon.is_locked) throw badRequest('This day is not finalized/locked');

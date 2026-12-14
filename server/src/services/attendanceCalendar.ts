@@ -9,7 +9,7 @@ import {
   todayNepalISO,
   weekday,
 } from '../lib/dates';
-import { badRequest, notFound } from '../lib/http';
+import { badRequest, forbidden, notFound } from '../lib/http';
 import type { AuthUser } from '../types';
 
 export interface AttendanceCalendarFilters {
@@ -69,6 +69,9 @@ export interface CalendarEntry {
   holiday: string | null;
   leave: string | null;
   requests: CalendarRequest[];
+  changedBy: string | null;
+  changedAt: string | null;
+  changeReason: string | null;
 }
 
 export interface CalendarDay {
@@ -106,6 +109,7 @@ export interface CalendarDay {
     unmarked: number;
   };
   requests: CalendarRequest[];
+  changed: boolean;
 }
 
 /**
@@ -148,9 +152,9 @@ export function attendanceCalendar(filters: AttendanceCalendarFilters, user?: Au
   const unique = [...new Set(requested)].filter((id) => employeeById.has(id));
   const selected = unique.length ? unique.map((id) => employeeById.get(id)) : [employees[0]];
   if (filters.employeeId && !employeeById.has(Number(filters.employeeId)) && !filters.employeeIds?.length) {
-    throw notFound('Employee not found or outside your data scope');
+    throw forbidden('Employee not found or outside your data scope');
   }
-  if (requested.length && !unique.length) throw notFound('Employee not found or outside your data scope');
+  if (requested.length && !unique.length) throw forbidden('Employee not found or outside your data scope');
   const ids = selected.map((e) => Number(e.id));
   const mode: 'single' | 'multi' = ids.length === 1 ? 'single' : 'multi';
 
@@ -236,7 +240,7 @@ export function attendanceCalendar(filters: AttendanceCalendarFilters, user?: Au
   );
 
   const adjustments = all<any>(
-    `SELECT id, employee_id, work_date, field, old_value, new_value, reason, username
+    `SELECT id, employee_id, work_date, field, old_value, new_value, reason, username, created_at
        FROM attendance_adjustments
       WHERE employee_id IN (${placeholders}) AND work_date >= ? AND work_date <= ?
       ORDER BY work_date, id`,
@@ -244,6 +248,10 @@ export function attendanceCalendar(filters: AttendanceCalendarFilters, user?: Au
     from,
     to,
   );
+  const lastAdjMap = new Map<string, any>();
+  for (const adj of adjustments) {
+    lastAdjMap.set(`${adj.employee_id}:${adj.work_date}`, adj);
+  }
 
   const requests: CalendarRequest[] = [];
   const pushRequest = (req: CalendarRequest) => requests.push(req);
@@ -363,6 +371,9 @@ export function attendanceCalendar(filters: AttendanceCalendarFilters, user?: Au
         holiday,
         leave: leave?.leave_type ?? null,
         requests: requestsOn(employeeId, date),
+        changedBy: lastAdjMap.get(`${employeeId}:${date}`)?.username ?? null,
+        changedAt: lastAdjMap.get(`${employeeId}:${date}`)?.created_at ?? null,
+        changeReason: lastAdjMap.get(`${employeeId}:${date}`)?.reason ?? null,
       };
     });
 
@@ -412,6 +423,7 @@ export function attendanceCalendar(filters: AttendanceCalendarFilters, user?: Au
       entries,
       counts: mode === 'single' ? counts : counts,
       requests: requests.filter((r) => r.from <= date && r.to >= date && ids.includes(r.employeeId)),
+      changed: entries.some((e: any) => Boolean(e.changedBy)),
     };
   });
 

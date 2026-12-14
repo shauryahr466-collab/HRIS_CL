@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth';
+import { useFetch } from './hooks';
 import { useRealtimeConnection } from './hooks';
 import { api } from './api';
 import { Button, Field, Input, Modal, useToast } from './ui';
@@ -15,14 +16,25 @@ import Devices from './pages/Devices';
 import Biometric from './pages/Biometric';
 import Processing from './pages/Processing';
 import Reconciliation from './pages/Reconciliation';
+import MonthlyReconciliation from './pages/MonthlyReconciliation';
+import ContractorClaims from './pages/ContractorClaims';
+import ContractorBill from './pages/ContractorBill';
+import BillConclusion from './pages/BillConclusion';
+import PayrollSheet from './pages/PayrollSheet';
 import OvertimeReconciliation from './pages/OvertimeReconciliation';
+import AttendanceSheet from './pages/AttendanceSheet';
+import CrossVerification from './pages/CrossVerification';
+import OTGrid from './pages/OTGrid';
 import LateEarly from './pages/LateEarly';
 import AttendanceCalendar from './pages/AttendanceCalendar';
 import Shifts from './pages/Shifts';
 import Roster from './pages/Roster';
+import RosterGrid from './pages/RosterGrid';
+import Holidays from './pages/Holidays';
 import Leaves from './pages/Leaves';
 import ForceAttendance from './pages/ForceAttendance';
 import Muster from './pages/Muster';
+import MissedPunches from './pages/MissedPunches';
 import Reports from './pages/Reports';
 import ImportExport from './pages/ImportExport';
 import Users from './pages/Users';
@@ -51,12 +63,25 @@ const NAV: NavGroup[] = [
     label: 'Attendance',
     items: [
       { to: '/biometric', label: 'Biometric Records', module: 'biometric', icon: '⌚' },
+      { to: '/attendance-sheet', label: 'Attendance Sheet', module: 'import_export', icon: '📄' },
+      { to: '/cross-verification', label: 'Cross Verification', module: 'reconciliation', icon: '🔍' },
       { to: '/processing', label: 'Attendance Processing', module: 'processing', icon: '⚙' },
       { to: '/reconciliation', label: 'Daily Reconciliation', module: 'reconciliation', icon: '☑' },
+      { to: '/reconciliation/monthly', label: 'Monthly Reconciliation', module: 'reconciliation', icon: '▦' },
+      { to: '/contractor-claims', label: 'Contractor Claims', module: 'reconciliation', icon: '⇪' },
       { to: '/ot-reconciliation', label: 'OT Reconciliation', module: 'ot_reconciliation', icon: '⚖' },
+      { to: '/ot-grid', label: 'OT Grid', module: 'ot_reconciliation', icon: '⏱' },
       { to: '/late-early', label: 'Late-In / Early-Out', module: 'late_early', icon: '⏱' },
       { to: '/calendar', label: 'Attendance Calendar', module: 'muster', icon: '🗓' },
       { to: '/muster', label: 'Monthly Muster Roll', module: 'muster', icon: '▦' },
+      { to: '/missed-punches', label: 'Missed Punch Review', module: 'muster', icon: '⚠' },
+    ],
+  },
+  {
+    label: 'Bills',
+    items: [
+      { to: '/contractor-bill', label: 'Contractor Bill', module: 'reconciliation', icon: '🧾' },
+      { to: '/bill-conclusion', label: 'Bill Conclusion', module: 'reconciliation', icon: '✅' },
     ],
   },
   {
@@ -67,6 +92,8 @@ const NAV: NavGroup[] = [
       { to: '/employees', label: 'Employee Master', module: 'employees', icon: '👤' },
       { to: '/shifts', label: 'Shift Master', module: 'shifts', icon: '🕘' },
       { to: '/roster', label: 'Shift Roster', module: 'roster', icon: '📅' },
+      { to: '/roster-grid', label: 'Roster Grid', module: 'roster', icon: '🗓' },
+      { to: '/holidays', label: 'Holiday Calendar', module: 'shifts', icon: '🎉' },
       { to: '/leaves', label: 'Leave Management', module: 'leaves', icon: '📝' },
       { to: '/force-attendance', label: 'Force Attendance', module: 'force_attendance', icon: '✎' },
     ],
@@ -189,6 +216,7 @@ function Shell() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const missedCount = useFetch<any>('/missed-punches/count');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       return localStorage.getItem('attendance.sidebarCollapsed') === '1';
@@ -210,11 +238,15 @@ function Shell() {
     }
   }, [sidebarCollapsed]);
 
-  if (!user) return <Login />;
-
   const title =
-    NAV.flatMap((g) => g.items).find((i) => location.pathname === i.to.split('?')[0])?.label ??
+    NAV.flatMap((g) => g.items).find((i) => location.pathname === i.to.split('?')[0] || location.pathname.startsWith(i.to.split('?')[0] + '/'))?.label ??
     (location.pathname === '/' ? 'Dashboard' : 'Attendance Management');
+
+  useEffect(() => {
+    document.title = title ? `${title} — Attendance Management` : 'Attendance Management System';
+  }, [title]);
+
+  if (!user) return <Login />;
 
   const initials = user.fullName
     .split(/\s+/)
@@ -247,12 +279,18 @@ function Shell() {
                     to={item.to}
                     title={item.label}
                     aria-label={item.label}
-                    className={({ isActive }) => `nav-link ${isActive && location.pathname === item.to.split('?')[0] && (!item.to.includes('?') || location.search.includes(item.to.split('?')[1])) ? 'active' : ''}`}
+                    className={() => {
+                      const base = item.to.split('?')[0];
+                      const activePath = location.pathname === base || location.pathname.startsWith(base + '/');
+                      const activeQuery = !item.to.includes('?') || location.search.includes(item.to.split('?')[1]);
+                      return `nav-link ${activePath && activeQuery ? 'active' : ''}`;
+                    }}
                   >
                     <span className="nav-icon" aria-hidden>
                       {item.icon}
                     </span>
                     <span className="nav-label">{item.label}</span>
+                    {item.to === '/missed-punches' && (missedCount.data?.count ?? 0) > 0 ? <span className="nav-badge">{missedCount.data.count}</span> : null}
                   </NavLink>
                 ))}
               </div>
@@ -316,7 +354,7 @@ function Shell() {
 
         <main className="page">
           <Routes>
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/" element={<Navigate to={user?.employeeId ? `/calendar?employeeId=${user.employeeId}` : '/dashboard'} replace />} />
             <Route path="/dashboard" element={<RequireModule module="dashboard"><Dashboard /></RequireModule>} />
             <Route path="/contractors" element={<RequireModule module="contractors"><Contractors /></RequireModule>} />
             <Route path="/contractors/:id" element={<RequireModule module="contractors"><ContractorDetail /></RequireModule>} />
@@ -327,14 +365,25 @@ function Shell() {
             <Route path="/biometric" element={<RequireModule module="biometric"><Biometric /></RequireModule>} />
             <Route path="/processing" element={<RequireModule module="processing"><Processing /></RequireModule>} />
             <Route path="/reconciliation" element={<RequireModule module="reconciliation"><Reconciliation /></RequireModule>} />
+            <Route path="/reconciliation/monthly" element={<RequireModule module="reconciliation"><MonthlyReconciliation /></RequireModule>} />
+            <Route path="/contractor-claims" element={<RequireModule module="reconciliation"><ContractorClaims /></RequireModule>} />
+            <Route path="/contractor-bill" element={<RequireModule module="reconciliation"><ContractorBill /></RequireModule>} />
+            <Route path="/bill-conclusion" element={<RequireModule module="reconciliation"><BillConclusion /></RequireModule>} />
+            <Route path="/payroll-sheet" element={<RequireModule module="reconciliation"><PayrollSheet /></RequireModule>} />
             <Route path="/ot-reconciliation" element={<RequireModule module="ot_reconciliation"><OvertimeReconciliation /></RequireModule>} />
+            <Route path="/attendance-sheet" element={<RequireModule module="import_export"><AttendanceSheet /></RequireModule>} />
+            <Route path="/cross-verification" element={<RequireModule module="reconciliation"><CrossVerification /></RequireModule>} />
+            <Route path="/ot-grid" element={<RequireModule module="ot_reconciliation"><OTGrid /></RequireModule>} />
             <Route path="/late-early" element={<RequireModule module="late_early"><LateEarly /></RequireModule>} />
             <Route path="/shifts" element={<RequireModule module="shifts"><Shifts /></RequireModule>} />
             <Route path="/roster" element={<RequireModule module="roster"><Roster /></RequireModule>} />
+            <Route path="/roster-grid" element={<RequireModule module="roster"><RosterGrid /></RequireModule>} />
+            <Route path="/holidays" element={<RequireModule module="shifts"><Holidays /></RequireModule>} />
             <Route path="/leaves" element={<RequireModule module="leaves"><Leaves /></RequireModule>} />
             <Route path="/force-attendance" element={<RequireModule module="force_attendance"><ForceAttendance /></RequireModule>} />
             <Route path="/calendar" element={<RequireModule module="muster"><AttendanceCalendar /></RequireModule>} />
             <Route path="/muster" element={<RequireModule module="muster"><Muster /></RequireModule>} />
+            <Route path="/missed-punches" element={<RequireModule module="muster"><MissedPunches /></RequireModule>} />
             <Route path="/reports" element={<RequireModule module="reports"><Reports /></RequireModule>} />
             <Route path="/import-export" element={<RequireModule module="import_export"><ImportExport /></RequireModule>} />
             <Route path="/users" element={<RequireModule module="users"><Users /></RequireModule>} />
@@ -364,7 +413,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
         <div style={{ padding: 30 }}>
           <div className="card card-pad">
             <h2>Something went wrong on this screen</h2>
-            <p className="muted mt8">{this.state.error.message}</p>
+            <p className="muted mt8">An unexpected error occurred. Please reload the application.</p>
             <button className="btn btn-primary mt16" onClick={() => window.location.reload()}>
               Reload application
             </button>

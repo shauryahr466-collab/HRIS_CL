@@ -2,6 +2,8 @@ import { all, get, run, tx } from '../db';
 import { settingsMap } from '../db/seed';
 import { addDays, todayISO } from '../lib/dates';
 import { broadcast } from '../realtime';
+import { loadRuleMap, resolveRule, ruleSnapshot } from './ruleResolver';
+import { lockedMonthKeys } from './monthLock';
 
 /**
  * Minutes to charge for a deviation beyond the grace window. Compared in
@@ -46,6 +48,7 @@ export interface ProcessSummary {
   updated: number;
   skippedLocked: number;
   skippedManual: number;
+  skippedMonthLocked: number;
 }
 
 interface PunchRow {
@@ -61,6 +64,7 @@ interface Instance {
   start: Date;
   end: Date;
   punches: PunchRow[];
+  chosenGapMinutes?: number;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -120,16 +124,23 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
   const settings = settingsMap();
   const shifts = new Map<number, ShiftRow>();
   for (const s of all<ShiftRow>('SELECT * FROM shifts WHERE is_active = 1')) shifts.set(s.id, s);
-  const defaultShift = shifts.values().next().value as ShiftRow | undefined;
+  const defaultShift = ([...shifts.values()].find((s: any) => s.code === 'GENERAL' || s.code === 'GN') ?? shifts.values().next().value) as ShiftRow | undefined;
   if (!defaultShift) throw new Error('No active shift is configured. Create a shift in Shift Master first.');
 
   const params: Array<string | number> = [opts.to, opts.from];
-  let empSql = `SELECT id, shift_id, doj, dol, status, ot_eligible FROM employees WHERE status = 'active' AND (doj IS NULL OR doj <= ?) AND (dol IS NULL OR dol >= ?)`;
+  let empSql = `SELECT id, shift_id, doj, dol, status, ot_eligible, contractor_id, work_location, weekly_off_days
+                  FROM employees WHERE status = 'active' AND (doj IS NULL OR doj <= ?) AND (dol IS NULL OR dol >= ?)`;
   if (opts.employeeIds && opts.employeeIds.length) {
     empSql += ` AND id IN (${opts.employeeIds.map(() => '?').join(',')})`;
     params.push(...opts.employeeIds);
   }
-  const employees = all<{ id: number; shift_id: number | null; doj: string | null; dol: string | null; ot_eligible: number | null }>(empSql, ...params);
+  const employees = all<{
+    id: number; shift_id: number | null; doj: string | null; dol: string | null;
+    ot_eligible: number | null; contractor_id: number | null; work_location: string | null;
+    weekly_off_days: string | null;
+  }>(empSql, ...params);
+  const ruleMap = loadRuleMap();
+  const monthlyLimit = new Map<number, { limit: number; source: string }>();
   const employeeIds = employees.map((e) => e.id);
 
   const punchesByEmp = getEmployeePunches(opts.from, opts.to, employeeIds);
@@ -179,8 +190,17 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
 
   const dates: string[] = [];
   for (let d = opts.from; d <= opts.to; d = addDays(d, 1)) dates.push(d);
+  const lockedMonths = lockedMonthKeys(opts.from, opts.to);
   const now = new Date();
-  const summary: ProcessSummary = { dates, employees: employees.length, created: 0, updated: 0, skippedLocked: 0, skippedManual: 0 };
+  const summary: ProcessSummary = {
+    dates,
+    employees: employees.length,
+    created: 0,
+    updated: 0,
+    skippedLocked: 0,
+    skippedManual: 0,
+    skippedMonthLocked: 0,
+  };
 
   tx(() => {
     for (const emp of employees) {
@@ -209,12 +229,21 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
             bestScore = score;
           }
         }
-        if (best) best.punches.push(p);
+        if (best) {
+          best.punches.push(p);
+          if (best.chosenGapMinutes === undefined) best.chosenGapMinutes = Math.round(bestScore / 60000);
+        }
       }
 
       for (const inst of instances) {
         if (inst.date < opts.from || inst.date > opts.to) continue;
+        if (emp.doj && inst.date < emp.doj) continue;
+        if (emp.dol && inst.date > emp.dol) continue;
         const key = `${emp.id}|${inst.date}`;
+        if (lockedMonths.has(inst.date.slice(0, 7))) {
+          summary.skippedMonthLocked++;
+          continue;
+        }
         const prev = existing.get(key);
         if (prev?.is_locked) {
           summary.skippedLocked++;
@@ -232,7 +261,9 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
           .split(',')
           .filter((x) => x !== '')
           .map(Number);
-        const isWeekOff = r?.is_week_off === 1 || offDays.includes(weekday);
+        let empOffDays: number[] = [];
+        try { empOffDays = JSON.parse(emp.weekly_off_days || '[]'); } catch {}
+        const isWeekOff = r?.is_week_off === 1 || offDays.includes(weekday) || (Array.isArray(empOffDays) && empOffDays.includes(weekday));
         const holiday = holidays.get(inst.date);
         const leave = leaveKey.get(key);
         const frc = force.get(key);
@@ -250,6 +281,13 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
         const shiftEarly = shift.grace_early_min === null || shift.grace_early_min === undefined ? -1 : Number(shift.grace_early_min);
         const graceLate = shiftLate < 0 ? Number(settings.default_grace_late ?? 15) : shiftLate;
         const graceEarly = shiftEarly < 0 ? Number(settings.default_grace_early ?? 0) : shiftEarly;
+        // Rule fallback: contractor + exact location, then contractor "All",
+        // then the plant/shift values that were used before rules existed.
+        const rule = resolveRule(emp.contractor_id, emp.work_location, shift, graceLate, ruleMap);
+        const graceLateUsed = rule.ruleId ? rule.graceMinutes : graceLate;
+        if (rule.ruleId && rule.monthlyOtLimitHours > 0) {
+          monthlyLimit.set(emp.id, { limit: rule.monthlyOtLimitHours, source: rule.source });
+        }
 
         let worked = 0;
         if (inDate && outDate) {
@@ -260,20 +298,25 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
         }
         worked = Math.max(0, worked);
 
-        const late = inDate ? chargeableMinutes(inDate.getTime() - inst.start.getTime(), graceLate) : 0;
+        const late = inDate ? chargeableMinutes(inDate.getTime() - inst.start.getTime(), graceLateUsed) : 0;
         const shiftEnded = now >= inst.end;
         const early = outDate && shiftEnded ? chargeableMinutes(inst.end.getTime() - outDate.getTime(), graceEarly) : 0;
 
-        const otThreshold = shift.ot_after_minutes ?? 0;
+        const otThreshold = rule.otMinMinutes;
         let ot = 0;
-        const otAllowed = shift.ot_eligible && emp.ot_eligible !== 0;
+        const otAllowed = rule.otAllowed && emp.ot_eligible !== 0;
         if (otAllowed && worked > expectedWork) {
           const extra = worked - expectedWork;
           if (extra >= otThreshold) ot = extra;
         }
 
-        const minMinutes = Math.round(shift.min_hours * 60);
-        const halfMinutes = Math.round(shift.half_day_hours * 60);
+        const minMinutes = Math.round(rule.presentMinHours * 60);
+        const halfMinutes = Math.round(rule.halfDayMinHours * 60);
+        const shiftNotAllowed = rule.allowedShiftIds.length > 0 && !rule.allowedShiftIds.includes(shift.id);
+        const warnings: string[] = [];
+        if (shiftNotAllowed) {
+          warnings.push(`Shift ${shift.code} is not in the contractor's allowed shifts`);
+        }
 
         let status: string;
         let remarks: string | null = null;
@@ -289,7 +332,32 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
             remarks = holiday.name;
           }
         } else if (isWeekOff) {
-          if (worked >= halfMinutes) {
+          // Sandwiched weekly off: absent both adjacent days makes this weekly
+          // off count as absent (paid 0).
+          let sandwiched = false;
+          if (rule.ruleId && rule.sandwichWeeklyOff) {
+            const prevDate = addDays(inst.date, -1);
+            const nextDate = addDays(inst.date, 1);
+            const prevHasPunch = get<{ c: number }>('SELECT COUNT(*) AS c FROM raw_punches WHERE employee_id = ? AND punch_date = ?', emp.id, prevDate)?.c ?? 0;
+            const nextHasPunch = get<{ c: number }>('SELECT COUNT(*) AS c FROM raw_punches WHERE employee_id = ? AND punch_date = ?', emp.id, nextDate)?.c ?? 0;
+            const prevForce = get<{ c: number }>('SELECT COUNT(*) AS c FROM force_attendance WHERE employee_id = ? AND work_date = ? AND status = ?', emp.id, prevDate, 'approved')?.c ?? 0;
+            const nextForce = get<{ c: number }>('SELECT COUNT(*) AS c FROM force_attendance WHERE employee_id = ? AND work_date = ? AND status = ?', emp.id, nextDate, 'approved')?.c ?? 0;
+            const prevRow = get<{ status_code: string }>('SELECT status_code FROM attendance_daily WHERE employee_id = ? AND work_date = ?', emp.id, prevDate);
+            const nextRow = get<{ status_code: string }>('SELECT status_code FROM attendance_daily WHERE employee_id = ? AND work_date = ?', emp.id, nextDate);
+            const prevAbsent = prevRow ? prevRow.status_code === 'A' : (prevHasPunch === 0 && prevForce === 0);
+            const nextAbsent = nextRow ? nextRow.status_code === 'A' : (nextHasPunch === 0 && nextForce === 0);
+            if (prevAbsent && nextAbsent) sandwiched = true;
+          }
+          if (sandwiched) {
+            status = 'A';
+            ot = 0;
+            remarks = 'Sandwiched weekly off';
+          } else if (ps.length <= 1) {
+            // A single night punch on the weekly off must not create a present
+            // day; it stays a weekly off only.
+            status = 'WO';
+            ot = 0;
+          } else if (worked >= halfMinutes) {
             status = settings.work_on_weekly_off_status || 'PWO';
             ot = Math.max(ot, worked);
             remarks = 'Worked on weekly off';
@@ -338,14 +406,29 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
           status = ot > 0 ? 'P+OT' : 'P';
         }
 
+        // OT is rounded only when a contractor rule exists. With no rule the
+        // engine keeps the old value exactly, including zero rounding.
+        if (rule.ruleId && ot > 0 && rule.otRounding > 0) {
+          ot = Math.round(ot / rule.otRounding) * rule.otRounding;
+        }
+
+        // Weekly-off and holiday pay come from the rule when one exists. Every
+        // other code keeps the pay factor from the code master.
+        let paidFactor: number | null = null;
+        if (rule.ruleId && status === 'WO' && rule.weeklyOffPay !== null) paidFactor = rule.weeklyOffPay;
+        if (rule.ruleId && status === 'PH' && rule.holidayPay !== null) paidFactor = rule.holidayPay;
+
+        if (ps.length > 0 && inst.chosenGapMinutes !== undefined) remarks = `${remarks ? remarks + '; ' : ''}Shift ${shift.code} chosen, gap ${inst.chosenGapMinutes} min`;
         if (leave && ps.length > 0) remarks = remarks ?? 'Present on approved leave day';
         if (late > 0) remarks = `${remarks ? remarks + '; ' : ''}Late by ${late} min`;
         if (early > 0) remarks = `${remarks ? remarks + '; ' : ''}Early out ${early} min`;
+        if (warnings.length) remarks = `${remarks ? remarks + '; ' : ''}${warnings.join('; ')}`;
 
         const res = run(
           `INSERT INTO attendance_daily
-            (employee_id, work_date, shift_id, status_code, first_in, last_out, worked_minutes, ot_minutes, late_minutes, early_minutes, punch_count, is_manual, is_force, remarks, source, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'auto', datetime('now'))
+            (employee_id, work_date, shift_id, status_code, first_in, last_out, worked_minutes, ot_minutes, bio_ot_minutes, late_minutes, early_minutes, punch_count, is_manual, is_force, remarks, source, updated_at,
+             rule_id, rule_source, rule_snapshot_json, paid_factor, rule_warning)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'auto', datetime('now'), ?, ?, ?, ?, ?)
            ON CONFLICT(employee_id, work_date) DO UPDATE SET
              shift_id = excluded.shift_id,
              status_code = excluded.status_code,
@@ -353,11 +436,17 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
              last_out = excluded.last_out,
              worked_minutes = excluded.worked_minutes,
              ot_minutes = excluded.ot_minutes,
+             bio_ot_minutes = excluded.bio_ot_minutes,
              late_minutes = excluded.late_minutes,
              early_minutes = excluded.early_minutes,
              punch_count = excluded.punch_count,
              remarks = excluded.remarks,
              source = 'auto',
+             rule_id = excluded.rule_id,
+             rule_source = excluded.rule_source,
+             rule_snapshot_json = excluded.rule_snapshot_json,
+             paid_factor = excluded.paid_factor,
+             rule_warning = excluded.rule_warning,
              updated_at = datetime('now')
            WHERE attendance_daily.is_manual = 0 AND attendance_daily.is_locked = 0`,
           emp.id,
@@ -368,11 +457,17 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
           lastOut,
           worked,
           ot,
+          ot,
           late,
           early,
           ps.length,
           frc ? 1 : 0,
           remarks,
+          rule.ruleId,
+          rule.source,
+          JSON.stringify(ruleSnapshot(rule, shift, shiftNotAllowed)),
+          paidFactor,
+          warnings.length ? warnings.join('; ') : null,
         );
 
         run(
@@ -383,6 +478,33 @@ export function processAttendance(opts: ProcessOptions): ProcessSummary {
         if (prev) summary.updated++;
         else summary.created++;
         void res;
+      }
+    }
+
+    // Monthly OT limit is a warning only. It never blocks a day or changes OT.
+    // The check reads the stored month total, so earlier days are included.
+    for (const [employeeId, info] of monthlyLimit) {
+      const months = [...new Set(dates.map((d) => d.slice(0, 7)))];
+      for (const month of months) {
+        const total = get<{ m: number }>(
+          `SELECT COALESCE(SUM(ot_minutes), 0) AS m FROM attendance_daily
+            WHERE employee_id = ? AND work_date LIKE ? AND is_manual = 0`,
+          employeeId,
+          `${month}-%`,
+        )?.m ?? 0;
+        if (total > info.limit * 60) {
+          const msg = `Monthly OT ${(total / 60).toFixed(2)} h is over the ${info.limit} h limit`;
+          run(
+            `UPDATE attendance_daily
+                SET rule_warning = CASE WHEN rule_warning IS NULL OR rule_warning = '' THEN ? ELSE rule_warning || '; ' || ? END
+              WHERE employee_id = ? AND work_date >= ? AND work_date <= ? AND is_manual = 0`,
+            msg,
+            msg,
+            employeeId,
+            opts.from,
+            opts.to,
+          );
+        }
       }
     }
   });

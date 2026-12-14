@@ -10,8 +10,13 @@ import { createMaster, deleteMaster, getMaster, listMaster, masterKind, updateMa
  * from the operational routes so a role with the employees or leaves permission
  * cannot delete a department or a status code.
  */
+/**
+ * The guard is scoped to /masters paths. Mounted at /api, an unscoped
+ * router.use() also answered every route registered after this router, so an
+ * HR user got 403 on the payroll sheet and the missed-punch list.
+ */
 const router = Router();
-router.use(requireSuperAdmin);
+router.use('/masters', requireSuperAdmin);
 
 router.get('/masters/:kind', ah((req, res) => {
   const kind = masterKind(req.params.kind);

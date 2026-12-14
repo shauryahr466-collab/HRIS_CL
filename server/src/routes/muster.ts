@@ -22,6 +22,7 @@ interface MusterFiltersInput {
   departmentId?: number;
   employeeId?: number;
   shiftId?: number;
+  contractorId?: number;
 }
 
 function filtersFrom(req: any): MusterFiltersInput {
@@ -52,6 +53,7 @@ function filtersFrom(req: any): MusterFiltersInput {
       departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
       employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
       shiftId: req.query.shiftId ? Number(req.query.shiftId) : undefined,
+      contractorId: req.query.contractorId ? Number(req.query.contractorId) : undefined,
     };
   }
   if (month < 1 || month > 12) throw badRequest('Invalid month');
@@ -63,6 +65,7 @@ function filtersFrom(req: any): MusterFiltersInput {
     departmentId: req.query.departmentId ? Number(req.query.departmentId) : undefined,
     employeeId: req.query.employeeId ? Number(req.query.employeeId) : undefined,
     shiftId: req.query.shiftId ? Number(req.query.shiftId) : undefined,
+    contractorId: req.query.contractorId ? Number(req.query.contractorId) : undefined,
   };
 }
 

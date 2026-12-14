@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, qs, today } from '../api';
 import { useFetch } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Select, Tabs, TextArea, useToast } from '../ui';
-import { bsDateShort, dualDateTime } from '../bs';
+import { bsDateLabel, dualDateTime } from '../bs';
+import DashboardStrip from '../components/DashboardStrip';
 
 export default function ForceAttendance() {
   const toast = useToast();
@@ -11,6 +13,11 @@ export default function ForceAttendance() {
   const [tab, setTab] = useState('pending');
   const [page, setPage] = useState(1);
   const meta = useFetch<any>('/employees/options');
+  const now = new Date();
+  const fm = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
+  const lm = new Date(now.getFullYear(), now.getMonth()+1, 0).getDate();
+  const tm = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(lm).padStart(2,'0')}`;
+  const { data: strip } = useFetch<any>(`/force-attendance/strip?from=${fm}&to=${tm}`);
   const path = useMemo(() => `/force-attendance${qs({ status: tab === 'all' ? '' : tab, page, pageSize: 50 })}`, [tab, page]);
   const { data, loading, reload } = useFetch<any>(path);
   const [open, setOpen] = useState(false);
@@ -39,9 +46,9 @@ export default function ForceAttendance() {
   }
 
   const columns: Column<any>[] = [
-    { key: 'work_date', header: 'Date (AD / BS)', render: (r) => (<span className="nowrap">{r.work_date}<br /><span className="small muted">{bsDateShort(r.work_date)} BS</span></span>) },
+    { key: 'work_date', header: 'Date (BS / AD)', render: (r) => (<span className="nowrap">{bsDateLabel(r.work_date)}<br /><span className="small muted">{r.work_date}</span></span>) },
     { key: 'emp_code', header: 'Employee Code' },
-    { key: 'employee_name', header: 'Employee Name' },
+    { key: 'employee_name', header: 'Employee Name', render: (r) => <Link to={`/employees/${r.employee_id}`}>{r.employee_name}</Link> },
     { key: 'department', header: 'Department' },
     { key: 'in_time', header: 'IN', render: (r) => r.in_time ?? '—' },
     { key: 'out_time', header: 'OUT', render: (r) => r.out_time ?? '—' },
@@ -65,6 +72,13 @@ export default function ForceAttendance() {
 
   return (
     <div className="stack">
+      
+    <DashboardStrip items={strip ? [
+        { label: 'Forced days', value: strip.forcedDays, to: '/force-attendance' },
+        { label: 'Workers', value: strip.workers, to: '/force-attendance' },
+        ...(strip.last ? [{ label: 'Last entry', value: strip.last, to: '/force-attendance' }] : []),
+      ] : []} />
+
       <PageHeader
         title="Force Attendance Management"
         subtitle="Grant attendance when a biometric punch is missing for a valid operational reason. Approval and reason are mandatory."

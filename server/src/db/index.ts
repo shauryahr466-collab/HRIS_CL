@@ -77,6 +77,19 @@ export function tx<T>(fn: () => T): T {
   }
 }
 
+/**
+ * Add a column only when the table does not have it yet.
+ *
+ * SQLite has no `ADD COLUMN IF NOT EXISTS`. Migration 21 gained the two login
+ * lockout columns after some databases had already applied it, so those
+ * databases are at the current schema version but miss the columns and every
+ * sign-in fails. Repair them here instead of changing an applied migration.
+ */
+function ensureColumn(table: string, column: string, ddl: string) {
+  const exists = all<{ name: string }>(`PRAGMA table_info(${table})`).some((c) => c.name === column);
+  if (!exists) run(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
 export function runMigrations(): { applied: number; current: number } {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     id INTEGER PRIMARY KEY,
@@ -84,6 +97,15 @@ export function runMigrations(): { applied: number; current: number } {
     applied_at TEXT NOT NULL
   )`);
   const done = new Set(all<{ id: number }>('SELECT id FROM schema_migrations').map((r) => r.id));
+  const pending = MIGRATIONS.filter((m) => !done.has(m.id));
+  if (pending.length > 0) {
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      fs.copyFileSync(DB_FILE, `${DB_FILE}.bak-${stamp}`);
+    } catch {
+      /* backup is best-effort; never block a migration */
+    }
+  }
   let applied = 0;
   for (const m of MIGRATIONS) {
     if (done.has(m.id)) continue;
@@ -92,6 +114,11 @@ export function runMigrations(): { applied: number; current: number } {
       run('INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)', m.id, m.name, new Date().toISOString());
     });
     applied++;
+  }
+  const tables = new Set(all<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table'`).map((t) => t.name));
+  if (tables.has('users')) {
+    ensureColumn('users', 'failed_login_count', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('users', 'locked_until', 'TEXT');
   }
   const row = get<{ v: number }>('SELECT COALESCE(MAX(id), 0) AS v FROM schema_migrations');
   return { applied, current: row?.v ?? 0 };

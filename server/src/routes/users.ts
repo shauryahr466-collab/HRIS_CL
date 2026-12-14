@@ -16,7 +16,8 @@ router.get('/users', requirePermission('users', 'view'), ah((req, res) => {
   const params = search ? [`%${search}%`, `%${search}%`, `%${search}%`] : [];
   const rows = all(
     `SELECT u.id, u.username, u.full_name, u.email, u.phone, u.is_active, u.must_change_password, u.last_login_at,
-            u.created_at, u.role_id, r.name AS role_name, r.is_super_admin, e.emp_code, e.name AS employee_name
+            u.created_at, u.role_id, r.name AS role_name, r.is_super_admin, e.emp_code, e.name AS employee_name,
+            u.scope_contractors, u.scope_locations, u.scope_departments, u.failed_login_count, u.locked_until
        FROM users u JOIN roles r ON r.id = u.role_id LEFT JOIN employees e ON e.id = u.employee_id
        ${where} ORDER BY u.username LIMIT ? OFFSET ?`,
     ...params,
@@ -48,8 +49,8 @@ router.post('/users', requirePermission('users', 'create'), ah((req, res) => {
   const employeeId = req.body?.employeeId ? Number(req.body.employeeId) : null;
   if (employeeId && !get('SELECT id FROM employees WHERE id = ?', employeeId)) throw badRequest('Linked employee not found');
   const result = run(
-    `INSERT INTO users (username, password_hash, full_name, email, phone, role_id, employee_id, is_active, must_change_password, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+    `INSERT INTO users (username, password_hash, full_name, email, phone, role_id, employee_id, is_active, must_change_password, scope_contractors, scope_locations, scope_departments, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
     username,
     hashPassword(password),
     fullName,
@@ -58,6 +59,9 @@ router.post('/users', requirePermission('users', 'create'), ah((req, res) => {
     roleId,
     employeeId,
     1,
+    JSON.stringify(req.body?.scopeContractors ?? []),
+    JSON.stringify(req.body?.scopeLocations ?? []),
+    JSON.stringify(req.body?.scopeDepartments ?? []),
     req.user!.id,
   );
   audit(req, { module: 'users', action: 'create', recordType: 'user', recordId: result.lastInsertRowid, after: { username, fullName, roleId } });
@@ -78,14 +82,20 @@ router.put('/users/:id', requirePermission('users', 'edit'), ah((req, res) => {
   const isActive = req.body?.isActive !== undefined ? (req.body.isActive ? 1 : 0) : before.is_active;
   if (id === req.user!.id && isActive === 0) throw badRequest('You cannot deactivate your own account');
   const employeeId = req.body?.employeeId !== undefined ? (req.body.employeeId ? Number(req.body.employeeId) : null) : before.employee_id;
+  const scopeContractors = req.body?.scopeContractors !== undefined ? JSON.stringify(req.body.scopeContractors) : before.scope_contractors;
+  const scopeLocations = req.body?.scopeLocations !== undefined ? JSON.stringify(req.body.scopeLocations) : before.scope_locations;
+  const scopeDepartments = req.body?.scopeDepartments !== undefined ? JSON.stringify(req.body.scopeDepartments) : before.scope_departments;
   run(
-    `UPDATE users SET full_name = ?, email = ?, phone = ?, role_id = ?, employee_id = ?, is_active = ?, updated_at = datetime('now') WHERE id = ?`,
+    `UPDATE users SET full_name = ?, email = ?, phone = ?, role_id = ?, employee_id = ?, is_active = ?, scope_contractors = ?, scope_locations = ?, scope_departments = ?, updated_at = datetime('now') WHERE id = ?`,
     fullName,
     optStr(req.body?.email ?? before.email, 120),
     optStr(req.body?.phone ?? before.phone, 40),
     roleId,
     employeeId,
     isActive,
+    scopeContractors,
+    scopeLocations,
+    scopeDepartments,
     id,
   );
   if (!isActive) revokeSessions(id);
@@ -251,6 +261,13 @@ router.put('/modules/:key', requirePermission('roles', 'configure'), ah((req, re
   if (key === 'settings' && req.body?.isEnabled === false) throw badRequest('The System Configuration module cannot be disabled');
   run('UPDATE modules SET is_enabled = ? WHERE key = ?', req.body?.isEnabled ? 1 : 0, key);
   audit(req, { module: 'roles', action: 'toggle_module', recordType: 'module', recordId: key, before: { enabled: module.is_enabled }, after: { enabled: !!req.body?.isEnabled } });
+  res.json({ ok: true });
+}));
+
+router.post('/users/:id/unlock', requirePermission('users', 'edit'), ah((req, res) => {
+  const id = Number(req.params.id);
+  run('UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = ?', id);
+  audit(req, { module: 'users', action: 'unlock', recordType: 'user', recordId: id });
   res.json({ ok: true });
 }));
 

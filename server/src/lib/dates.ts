@@ -1,5 +1,3 @@
-import NepaliDate from 'nepali-date-converter';
-
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Local calendar date (YYYY-MM-DD) - the business date, not UTC. */
@@ -76,28 +74,32 @@ export function parseLocalDateTime(s: string): Date {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0));
 }
 
-export function adToBs(dateISO: string): string {
-  try {
-    const nd = new NepaliDate(new Date(`${dateISO}T00:00:00`));
-    return nd.format('YYYY-MM-DD');
-  } catch {
-    return '';
-  }
-}
-
-export function bsToAd(bs: string): string {
-  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(bs.trim());
-  if (!m) return '';
-  try {
-    const nd = new NepaliDate(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-    return todayISO(nd.toJsDate());
-  } catch {
-    return '';
-  }
-}
+const BS_CALENDAR: Record<number, { start: string; months: number[] }> = {
+  2070: { start: '2013-04-14', months: [31, 31, 31, 32, 31, 31, 29, 30, 30, 29, 30, 30] },
+  2071: { start: '2014-04-14', months: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30] },
+  2072: { start: '2015-04-14', months: [31, 32, 31, 32, 31, 30, 30, 29, 30, 29, 30, 30] },
+  2073: { start: '2016-04-13', months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 29, 30, 31] },
+  2074: { start: '2017-04-14', months: [31, 31, 31, 32, 31, 31, 30, 29, 30, 29, 30, 30] },
+  2075: { start: '2018-04-14', months: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30] },
+  2076: { start: '2019-04-14', months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 29, 30, 30] },
+  2077: { start: '2020-04-13', months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 30, 29, 31] },
+  2078: { start: '2021-04-14', months: [31, 31, 31, 32, 31, 31, 30, 29, 30, 29, 30, 30] },
+  2079: { start: '2022-04-14', months: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30] },
+  2080: { start: '2023-04-14', months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 29, 30, 30] },
+  2081: { start: '2024-04-13', months: [31, 32, 31, 32, 31, 30, 30, 30, 29, 30, 29, 31] },
+  2082: { start: '2025-04-14', months: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30] },
+  2083: { start: '2026-04-14', months: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30] },
+  2084: { start: '2027-04-14', months: [31, 31, 32, 31, 31, 30, 30, 30, 29, 30, 30, 30] },
+  2085: { start: '2028-04-13', months: [31, 32, 31, 32, 30, 31, 30, 30, 29, 30, 30, 30] },
+  2086: { start: '2029-04-14', months: [30, 32, 31, 32, 31, 30, 30, 30, 29, 30, 30, 30] },
+  2087: { start: '2030-04-14', months: [31, 31, 32, 31, 31, 31, 30, 30, 29, 30, 30, 30] },
+  2088: { start: '2031-04-15', months: [30, 31, 32, 32, 30, 31, 30, 30, 29, 30, 30, 30] },
+  2089: { start: '2032-04-14', months: [30, 32, 31, 32, 31, 30, 30, 30, 29, 30, 30, 30] },
+  2090: { start: '2033-04-14', months: [30, 32, 31, 32, 31, 30, 30, 30, 29, 30, 30, 30] },
+};
 
 const BS_MONTHS = [
-  'Baishakh',
+  'Baisakh',
   'Jestha',
   'Ashadh',
   'Shrawan',
@@ -118,20 +120,80 @@ export function toNepaliDigits(value: string | number): string {
   return String(value).replace(/\d/g, (d) => NE_DIGITS[Number(d)]);
 }
 
-export function bsMonthLabel(dateISO: string): string {
-  try {
-    const nd = new NepaliDate(new Date(`${dateISO}T00:00:00`));
-    return `${BS_MONTHS[nd.getMonth()]} ${nd.getYear()}`;
-  } catch {
-    return '';
+function bsYearStartAD(bsYear: number): string {
+  return BS_CALENDAR[bsYear]?.start ?? '';
+}
+
+function bsCumulativeDays(bsYear: number, bsMonth: number): number {
+  const months = BS_CALENDAR[bsYear]?.months;
+  if (!months) return 0;
+  let total = 0;
+  for (let i = 0; i < bsMonth - 1; i++) total += months[i] ?? 0;
+  return total;
+}
+
+export function adToBs(dateISO: string): string {
+  const day = String(dateISO ?? '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '';
+  const [y, m, d] = day.split('-').map(Number);
+  const ad = new Date(y, m - 1, d);
+  if (Number.isNaN(ad.getTime())) return '';
+  for (const bsYear of Object.keys(BS_CALENDAR).map(Number).sort((a, b) => a - b)) {
+    const start = bsYearStartAD(bsYear);
+    const [sy, sm, sd] = start.split('-').map(Number);
+    const startDate = new Date(sy, sm - 1, sd);
+    const nextYear = bsYear + 1;
+    const endDate = BS_CALENDAR[nextYear]
+      ? (() => { const [ey, em, ed] = BS_CALENDAR[nextYear].start.split('-').map(Number); return new Date(ey, em - 1, ed); })()
+      : new Date(sy + 1, sm - 1, sd);
+    if (ad >= startDate && ad < endDate) {
+      const diff = Math.round((ad.getTime() - startDate.getTime()) / 86400000);
+      const months = BS_CALENDAR[bsYear].months;
+      let remaining = diff;
+      let monthIndex = 0;
+      while (monthIndex < 11 && remaining >= (months[monthIndex] ?? 0)) {
+        remaining -= months[monthIndex] ?? 0;
+        monthIndex++;
+      }
+      const bsDay = remaining + 1;
+      if (bsDay < 1 || bsDay > (months[monthIndex] ?? 0)) return '';
+      return `${bsYear}-${String(monthIndex + 1).padStart(2, '0')}-${String(bsDay).padStart(2, '0')}`;
+    }
   }
+  return '';
+}
+
+export function bsToAd(bs: string): string {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(bs ?? '').trim());
+  if (!m) return '';
+  const bsYear = Number(m[1]);
+  const bsMonth = Number(m[2]);
+  const bsDay = Number(m[3]);
+  const yearData = BS_CALENDAR[bsYear];
+  if (!yearData) return '';
+  if (bsMonth < 1 || bsMonth > 12) return '';
+  if (bsDay < 1 || bsDay > yearData.months[bsMonth - 1]) return '';
+  const offset = bsCumulativeDays(bsYear, bsMonth) + (bsDay - 1);
+  const [sy, sm, sd] = yearData.start.split('-').map(Number);
+  const ad = new Date(sy, sm - 1, sd + offset);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  return `${ad.getFullYear()}-${pad2(ad.getMonth() + 1)}-${pad2(ad.getDate())}`;
+}
+
+const BS_MONTHS_EXPORT = BS_MONTHS;
+
+export function bsMonthLabel(dateISO: string): string {
+  const bs = adToBs(dateISO);
+  if (!bs) return '';
+  const [y, m] = bs.split('-');
+  return `${BS_MONTHS[Number(m) - 1]} ${y}`;
 }
 
 export function formatBsDate(dateISO: string): string {
   const bs = adToBs(dateISO);
   if (!bs) return dateISO;
   const [y, m, d] = bs.split('-');
-  return `${BS_MONTHS[Number(m) - 1]} ${Number(d)}, ${y}`;
+  return `${y} ${BS_MONTHS[Number(m) - 1]} ${Number(d)}`;
 }
 
 /** BS date with Devanagari month and digits, e.g. "२०८३ मंसिर ११". */
@@ -146,7 +208,7 @@ export function formatBsDateNepali(dateISO: string): string {
 export function formatBsString(bs: string): string {
   const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(bs.trim());
   if (!m) return bs;
-  return `${BS_MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
+  return `${m[1]} ${BS_MONTHS[Number(m[2]) - 1]} ${Number(m[3])}`;
 }
 
 /** AD date with the Bikram Sambat equivalent, for on-screen and exported dates. */
@@ -154,10 +216,10 @@ export function formatDualDate(dateISO: string): string {
   if (!dateISO) return '';
   const day = String(dateISO).slice(0, 10);
   if (!isDateString(day)) return dateISO;
-  return `${day} (${formatBsDate(day)})`;
+  return `${formatBsDate(day)} (${day})`;
 }
 
-/** Timestamp with time plus the BS date, e.g. "2026-11-27 07:23 (Mangsir 11, 2083)". */
+/** Timestamp with time plus the BS date, e.g. "2026-11-27 07:23 (Mangsir 11, 2083)" -> now "2083 Mangsir 11 (2026-11-27) 07:23"? */
 export function formatDualDateTime(value: string | null | undefined): string {
   if (!value) return '';
   let day = String(value).slice(0, 10);
@@ -170,7 +232,7 @@ export function formatDualDateTime(value: string | null | undefined): string {
     }
   }
   if (!isDateString(day)) return String(value);
-  return time ? `${day} ${time} (${formatBsDate(day)})` : formatDualDate(day);
+  return time ? `${formatBsDate(day)} (${day}) ${time}` : formatDualDate(day);
 }
 
 /** "Mangsir 2083" / "२०८३ मंसिर" label for a BS year and 1-based month. */
@@ -184,25 +246,24 @@ export function bsMonthRange(bsYear: number, bsMonth: number): { from: string; t
   const y = Math.trunc(bsYear);
   const m = Math.trunc(bsMonth);
   if (m < 1 || m > 12) throw new Error(`Invalid BS month: ${bsMonth}`);
-  try {
-    const start = new NepaliDate(y, m - 1, 1).toJsDate();
-    const next = m === 12 ? new NepaliDate(y + 1, 0, 1).toJsDate() : new NepaliDate(y, m, 1).toJsDate();
-    const from = todayISO(start);
-    const to = addDays(todayISO(next), -1);
-    return { from, to, days: diffDays(from, to) + 1 };
-  } catch {
+  const yearData = BS_CALENDAR[y];
+  if (!yearData) {
+    // Fallback for years outside the table.
     return monthRange(y, m);
   }
+  const from = bsToAd(`${y}-${String(m).padStart(2, '0')}-01`);
+  const lastDay = yearData.months[m - 1];
+  const to = bsToAd(`${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`);
+  return { from, to, days: lastDay };
 }
 
 /** Current BS year and 1-based month for defaults. */
 export function currentBsYearMonth(d: Date = new Date()): { year: number; month: number } {
-  try {
-    const nd = new NepaliDate(d);
-    return { year: nd.getYear(), month: nd.getMonth() + 1 };
-  } catch {
-    return { year: d.getFullYear() + 56, month: d.getMonth() + 1 };
-  }
+  const iso = todayISO(d);
+  const bs = adToBs(iso);
+  if (!bs) return { year: d.getFullYear() + 56, month: d.getMonth() + 1 };
+  const [y, m] = bs.split('-').map(Number);
+  return { year: y, month: m };
 }
 
 /**

@@ -69,7 +69,7 @@ export default function Reports() {
   const initialDate = today();
   const [year, setYear] = useState(Number(initialDate.slice(0, 4)));
   const [month, setMonth] = useState(Number(initialDate.slice(5, 7)));
-  const [calendar, setCalendar] = useState<'ad' | 'bs'>('ad');
+  const [calendar, setCalendar] = useState<'ad' | 'bs'>('bs');
   const [bsPeriod, setBsPeriod] = useState(() => currentBsYearMonth());
   const [departmentIds, setDepartmentIds] = useState<number[]>([]);
   const [branchIds, setBranchIds] = useState<number[]>([]);
@@ -121,8 +121,8 @@ export default function Reports() {
         subtitle="All operational reports with the same filters, totals and Excel/PDF export."
         actions={has('reports', 'export') ? (
           <>
-            <Button onClick={() => download(`/reports/${selected}/export${qs({ ...query, format: 'xlsx' })}`, `${selected}.xlsx`)}>Excel</Button>
-            <Button onClick={() => download(`/reports/${selected}/export${qs({ ...query, format: 'pdf' })}`, `${selected}.pdf`)}>PDF</Button>
+            <Button onClick={() => download(`/reports/${selected}/export${qs({ ...query, format: 'xlsx' })}`, `${selected}-${bsPeriod.year}-${bsMonthName(bsPeriod.month - 1, 'ne')}.xlsx`)}>Excel</Button>
+            <Button onClick={() => download(`/reports/${selected}/export${qs({ ...query, format: 'pdf' })}`, `${selected}-${bsPeriod.year}-${bsMonthName(bsPeriod.month - 1, 'ne')}.pdf`)}>PDF</Button>
           </>
         ) : null}
       />
@@ -135,14 +135,21 @@ export default function Reports() {
               <div key={group} style={{ marginBottom: 10 }}>
                 <div className="nav-group-label" style={{ color: '#64748b', padding: '6px 8px' }}>{group}</div>
                 {reports.map((r: any) => (
-                  <button
-                    key={r.id}
-                    className={`nav-link ${selected === r.id ? 'active' : ''}`}
-                    style={{ color: selected === r.id ? '#0f2740' : '#334155', background: selected === r.id ? '#e8f2fb' : 'transparent', borderLeftColor: selected === r.id ? '#1d6fb8' : 'transparent', width: '100%', textAlign: 'left', cursor: 'pointer' }}
-                    onClick={() => setSelected(r.id)}
-                  >
-                    {r.name}
-                  </button>
+                  <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 0' }}>
+                    <button
+                      className={`nav-link ${selected === r.id ? 'active' : ''}`}
+                      style={{ color: selected === r.id ? '#0f2740' : '#334155', background: selected === r.id ? '#e8f2fb' : 'transparent', borderLeftColor: selected === r.id ? '#1d6fb8' : 'transparent', flex: 1, textAlign: 'left', cursor: 'pointer' }}
+                      onClick={() => setSelected(r.id)}
+                    >
+                      {r.name}
+                    </button>
+                    {has('reports', 'export') ? (
+                      <>
+                        <Button size="sm" onClick={() => download(`/reports/${r.id}/export${qs({ ...query, format: 'xlsx' })}`, `${r.id}-${bsPeriod.year}-${bsMonthName(bsPeriod.month - 1, 'ne')}.xlsx`)}>Excel</Button>
+                        <Button size="sm" onClick={() => download(`/reports/${r.id}/export${qs({ ...query, format: 'pdf' })}`, `${r.id}-${bsPeriod.year}-${bsMonthName(bsPeriod.month - 1, 'ne')}.pdf`)}>PDF</Button>
+                      </>
+                    ) : null}
+                  </div>
                 ))}
               </div>
             ))}

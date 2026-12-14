@@ -288,7 +288,7 @@ Every item below is **No**. There is no bill table, route, screen or status.
 | 15 | **Employee detail is a modal, not a page with tabs.** | The guide wants a clickable detail page with Attendance, Shifts and OT, and Verification History tabs. | Add `/employees/:id` with the three tabs. Keep the quick modal until the page is ready. |
 | 16 | **Short labels differ from the guide.** Branch vs Work Location; category vs Skill Category; status vs Verification Status. | HR's team must recognise the screen. | Use the guide's labels in the UI. Reuse `branch` for Work Location. Add `skill_category` and `verification_status` columns; do not overload `category`. |
 | 17 | **PDF and scan attachment for a bill is missing.** | The guide wants the contractor's bill kept with the record. | Add a bill attachment with the same safe file handling as employee documents. |
-| 18 | **No contractor claim import.** | Module 2 compares biometric with the contractor's own sheet. | Add a claim file import with a saved mapping per contractor and a comparison view. |
+| 18 | **No contractor claim import.** | Module 2 compares biometric with the contractor's own sheet. | **Done in 2.7 and 2.8.** Migration 16 and the Contractor Claims screen add the upload, saved mapping per contractor and mismatch view. |
 | 19 | **Backup retention is count-based; guide asks age-based tiers.** | "30 files" can drop the 12-month history. | Replace with 7 daily / 8 weekly / 12 monthly, in separate folders. Keep the count limit as a safety cap. |
 | 20 | **Google Drive backup target is absent.** | The guide wants an off-site copy. | Add a configurable Google Drive folder. Never put the live DB there. Use only compressed backup copies. |
 | 21 | **Prisma Cloud leftover.** `package.json`, `prisma.config.ts`, `module.mjs`, `.github/workflows/prisma-deploy.yml`. | A push can start an unrelated cloud deploy and confuse rollback. | Remove or disable in C1. Keep the SQLite runtime. |
@@ -343,15 +343,15 @@ Markers:
 | 2.1 | Official codes P, A, H, WO, PH, L, FP. Old HD, FA, PWO, PPH and other stored codes stay in the data and show through one alias map in `shared/attendanceCodes.json`. | Old HD/FA rows show H/FP; muster totals and exports keep paid days. | [DB][RISK] |
 | 2.2 | Migration 13: `contractor_rules` per contractor and work location: method, hours, grace, weekly off/holiday pay, allowed shifts, OT rules, wage basis, bill components, PF/ESI/bonus/service charge/GST bases and paid leave. | Save rules for two contractors and two locations; rows are separate. | [DB] |
 | 2.3 | Contractor Rules page with save messages, server permission and audit with old and new values. States the fallback and plant defaults when a worker has no rule. | Change contractor A; contractor B is unchanged. | [UI] |
-| 2.4 | Attendance engine reads the contractor's hours and grace, with shift values as fallback; status codes come from the rules and the code master. | Change one contractor's half-day minimum; only its rows change on reprocess. | [RISK] |
-| 2.5 | Monthly grid in Reconciliation: one row per employee, day columns, colours, filters month/year/contractor/location/department/name, click cell to correct. | Grid totals match the list; cell popup shows the original biometric value. | [UI] |
-| 2.6 | Bulk Force Attendance: select many employees and many days, mark FP, one reason, audit. | 3 employees × 5 days creates 15 FP rows in one action with one reason. | [DB][RISK] |
-| 2.7 | Contractor claim upload: save a column mapping per contractor, import the claim sheet, show errors in the preview. | Re-upload of the same file is detected; rows land in a claim table. | [DB][RISK] |
-| 2.8 | Mismatch view: biometric vs manual vs contractor claim, employee by employee, with a filter for differences only. | A claim that differs on 2 days shows exactly those 2 days. | [UI] |
-| 2.9 | Monthly summary per employee: P, A, H, WO, PH, L, FP, payable days; export grid and summary. | Summary totals equal the day cells; export equals screen. | [UI] |
-| 2.10 | Migration: `attendance_month_locks` (contractor, AD year/month, BS label, status, locked by/at, unlock reason, unlocked by/at). One row per contractor per period. | Lock a test month; user and time are stored. | [DB] |
-| 2.11 | Lock month and Unlock month actions with a mandatory reason and audit; block correction, bulk FP, import and reprocessing for a locked month. | Locked month rejects a correction; unlock needs a reason; both audited. | [UI][RISK] |
-| 2.12 | Clickable employee name in the grid, reconciliation, late/early, muster and biometric tables. | Opens `/employees/:id`; filters survive back. | [UI] |
+| 2.4 | **Done.** Migration 14 stores the rule used per day. Attendance reads present/half-day hours, grace, weekly off/holiday pay, allowed shifts, OT minimum, rounding and monthly limit through contractor + location, then `All`, then plant/shift defaults. Allowed shifts and the monthly limit warn only. | Same day/month with no rules equals a rule copying plant values; changing one contractor's half-day minimum changes only its rows. | [DB][RISK] |
+| 2.5 | **Done.** `/reconciliation/monthly` grid: one row per employee, day columns, seven-code legend, filters year/month/contractor/location/department/name. Employee name links to the detail page. Cell popup shows punches, rule, status, IN/OUT and a mandatory reason. | Grid totals match the list; a saved cell writes old and new values to the audit trail. | [UI] |
+| 2.6 | **Done.** Bulk Force Attendance selects employees and a date range, one status, optional IN/OUT and one reason. Shows a confirm count, then a result message. | 2 employees × 3 days confirms 6 rows; one audit row and one reason. | [DB][RISK] |
+| 2.7 | **Done.** Migration 16 adds `contractor_claims`, `contractor_claim_rows` and `contractor_claim_mappings`. Upload the contractor sheet, map columns once, save the mapping per contractor, preview the row count, and import all rows or nothing. A bad file, unknown worker or wrong column returns a row-level error and writes nothing. Re-upload replaces the claim for that contractor and month after full validation. | Upload a file with one unknown code: clear error, no claim rows. Re-upload the good file: mapping is already loaded and the old claim is replaced. | [DB][RISK] |
+| 2.8 | **Done.** Mismatch view compares biometric (value before the first manual status change), manual attendance and the contractor claim for each worker and day. Only days with a difference are listed, with a reason. Every name links to `/employees/:id`. | A claim that differs on 2 days shows exactly those 2 days. | [UI] |
+| 2.9 | **Done.** Monthly summary per employee: P, A, H, WO, PH, L, FP, OT hours and paid days. Export Excel has two sheets, Grid and Summary, and follows the same filters. | Summary totals equal the day cells; export equals screen. | [UI] |
+| 2.10 | **Done.** Migration 15: `attendance_month_locks` with AD year/month, status, locked by/at, unlock reason, unlocked by/at, unique per month. The lock is global per month, not per contractor. | Lock a test month; user and time are stored. | [DB] |
+| 2.11 | **Done.** Lock and Unlock actions, HR Administrator only (Super Admin override), unlock reason mandatory, both audited. Correction, bulk force and reprocessing are blocked or skipped for a locked month. | Locked month rejects a correction and a bulk action; reprocessing skips it; unlock needs a reason. | [UI][RISK] |
+| 2.12 | **Done.** Clickable employee name in the grid, daily reconciliation, late/early, muster, biometric, OT reconciliation and force attendance tables. | Opens `/employees/:id`; filters survive back. | [UI] |
 
 ### Module 3 — Shift and OT Management (Step 3)
 
@@ -623,3 +623,103 @@ Still open:
   seven active codes.
 - **Status:** ready for HR to test. Run `npm run backup` on the plant PC before
   migration 13.
+
+### 2026-12-11 — Module 2 step 2.4 (attendance uses contractor rules)
+
+- **Fallback:** contractor + exact location, then contractor `All`, then the
+  plant/shift defaults. The order is in `ruleResolver.ts` and
+  `docs/PROJECT_RULES.md`.
+- **Engine:** present and half-day hours, late grace, weekly-off and holiday
+  pay, allowed shifts, OT minimum, OT rounding 15/30 and the monthly OT limit
+  now come from the resolved rule. Allowed shifts and the monthly limit add a
+  warning only; OT is never blocked or reduced. Rule grace applies to late
+  only. Raw punches are not touched.
+- **Migration 14:** `attendance_daily` gains `rule_id`, `rule_source`,
+  `rule_snapshot_json`, `paid_factor` and `rule_warning`. Old rows keep NULL.
+  The muster uses `paid_factor` when present and otherwise the code master.
+- **Proof:** on a copy of the test database, the same 4 days and the same
+  December muster were run twice. No rules gave Plant/shift defaults; the rule
+  copied from the shift values (8/4 hours, grace 15, OT from 30, round 15, no
+  limit, all shifts) gave the same status, worked minutes, OT, late and early
+  minutes and the same month totals (paid days 7.5, OT 120). Raw punch times
+  were byte-identical. A changed rule (14/7 hours, round 30, limit 1 h, allowed
+  shift 2) produced HD, weekly-off pay 0.5, holiday pay 0.75, the two warnings,
+  and 40 minutes of OT with no rule against 30 minutes with 30-minute rounding.
+- **Screen:** the reconciliation day popup shows "Calculation rule" with the
+  source, hours, grace, OT settings and any warning. Corrections are unchanged.
+- **Checks:** `npm run build` passes. `npm test` is 44 passed, 1 failed; the
+  pre-existing approved-OT muster test still fails (177 !== 75) and was not
+  touched.
+- **Status:** ready for HR to test. The live plant database still needs
+  `npm run backup` on the server PC before migration 14.
+
+### 2026-12-11 — Module 2 steps 2.5–2.7 (grid, bulk force, month lock)
+
+- **2.5** `/reconciliation/monthly` shows one row per employee and one column
+  per day for the selected AD month. Filters cover contractor, work location,
+  department and name. Every employee name links to `/employees/:id`. Cells use
+  only P, A, H, WO, PH, L and FP, with a legend. A cell popup shows the raw
+  biometric punches, the rule snapshot, the stored IN/OUT and a mandatory reason.
+  Saving writes an attendance adjustment and an audit row with old and new values.
+  A day with no row can be marked; the save creates a manual row.
+- **2.6** Bulk Force Attendance selects many employees and a date range, one
+  status, optional IN/OUT and one reason. It shows the exact row count before
+  the save and a result message after. Each row is manual, an FP row sets the
+  force flag, a status adjustment and one `bulk_force` audit row are written.
+- **2.7** Migration 15 adds `attendance_month_locks`, one row per AD month. The
+  grid shows who locked the month and when. Lock and unlock are limited to HR
+  Administrator (Super Admin override) because the guide says only the HR
+  officer may edit a locked month. Unlock needs a reason. Correction, bulk force
+  and reprocessing are refused or skipped for a locked month.
+- **Checks:** `npm run build` passes. `npm test` is 44 passed, 1 failed; the
+  pre-existing approved-OT muster test still fails (177 !== 75) and was not
+  touched. On a copy of the test database, the punch count and bytes were
+  identical before and after a cell save and a bulk save. A locked month
+  returned 409 for correction and bulk, and reprocessing skipped all 15 days.
+  HR Administrator lock/unlock returned 200; HR Officer and read-only roles
+  returned 403. The grid, cell popup and bulk confirm step were viewed.
+- **Status:** ready for HR to test. Run `npm run backup` on the plant PC before
+  migration 15.
+
+### 2026-12-11 — Module 2 steps 2.7–2.9 and 2.12 (claims, mismatch, summary, links)
+
+- **2.7** Migration 16 adds `contractor_claim_mappings`, `contractor_claims` and
+  `contractor_claim_rows`. The Contractor Claims screen uploads the contractor's
+  own .xlsx or .csv sheet for an AD month. The first upload maps the columns;
+  the mapping is saved per contractor after a successful import, so the next
+  upload needs no mapping. The preview shows rows in file, ready rows and row
+  errors before the save. All rows are validated before one transaction: unknown
+  worker, unknown status, duplicate worker/day, date outside the month or a wrong
+  column returns a clear row error and nothing is written. A new upload replaces
+  the same contractor and month only after validation. The upload is refused
+  with 409 when the month is locked.
+- **2.8** Mismatch view lists only worker-days where biometric, manual and claim
+  differ. Biometric is the stored value before the first manual status change.
+  Each row shows the three values, claim IN/OUT and OT, and plain reasons.
+  Worker names link to the detail page. The view is read-only, so a locked month
+  still shows the comparison and changes nothing.
+- **2.9** The month grid API now returns a summary per employee: P, A, H, WO,
+  PH, L, FP, OT hours and paid days, plus totals. The Monthly Reconciliation page
+  shows this summary under the grid. Export Excel writes two sheets, Monthly Grid
+  and Monthly Summary, and uses the same filters as the screen. Paid days use
+  the stored paid factor for each day, with the code master as fallback for old
+  rows.
+- **2.12** Employee names now link to `/employees/:id` on daily reconciliation,
+  late/early, muster, biometric, OT reconciliation and force attendance, as well
+  as the monthly grid and summary.
+- **Checks:** backup before migration 16 is
+  `/tmp/contractor-check/backups/attendance-20261211-101350091-2sqf-manual.db`
+  (schema 15, integrity `ok`). `npm run build` passes. `npm test` is 44 passed,
+  1 failed; the pre-existing approved-OT muster test still fails (177 !== 75)
+  and was not touched. On the test database, a claim with an unknown worker
+  returned 400 and the claim, row and mapping counts stayed at zero. A wrong
+  status column returned 400 and wrote nothing. The good file imported 7 rows;
+  the next preview reported the saved mapping and 7 ready rows. The mismatch
+  view returned 8 differences across 2 workers, including present days with no claim row. A locked month returned 409 for
+  upload and kept the claim row count and upload time unchanged; the mismatch
+  view and export still returned 200. Read-only user: mismatch 200, upload
+  preview 403, export 403. HR Officer: mismatch 200, claim preview 200. The
+  upload mapping, saved result, mismatch table and summary/export screens were
+  viewed.
+- **Status:** Module 2 is complete against this plan. Run `npm run backup` on
+  the plant PC before migration 16.

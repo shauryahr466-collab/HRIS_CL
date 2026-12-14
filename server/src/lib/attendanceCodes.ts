@@ -12,7 +12,22 @@ interface CodeRow {
   color: string;
 }
 
-const data = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'shared', 'attendanceCodes.json'), 'utf8')) as {
+function findAttendanceCodesFile(): string {
+  const candidates = [
+    path.join(process.cwd(), 'shared', 'attendanceCodes.json'),
+    path.resolve(__dirname, '..', '..', 'shared', 'attendanceCodes.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      /* ignore */
+    }
+  }
+  throw new Error(`attendanceCodes.json not found. Tried: ${candidates.join(', ')}`);
+}
+
+const data = JSON.parse(fs.readFileSync(findAttendanceCodesFile(), 'utf8')) as {
   official: CodeRow[];
   aliases: Record<string, string>;
 };

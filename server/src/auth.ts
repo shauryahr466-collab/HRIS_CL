@@ -6,6 +6,7 @@ import { forbidden, HttpError } from './lib/http';
 import type { AuthUser } from './types';
 
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
+function safeJson(v: any): any[] { try { return JSON.parse(v ?? '[]'); } catch { return []; } }
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -59,7 +60,7 @@ export function destroySession(token: string) {
 export function loadUserBySession(token: string): AuthUser | null {
   const row = get<any>(
     `SELECT u.id, u.username, u.full_name, u.role_id, u.employee_id, u.is_active,
-            r.name AS role_name, r.is_super_admin, r.data_scope, s.expires_at
+            r.name AS role_name, r.is_super_admin, r.data_scope, u.scope_contractors, u.scope_locations, u.scope_departments, s.expires_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN roles r ON r.id = u.role_id
@@ -99,6 +100,9 @@ export function buildAuthUser(row: any): AuthUser {
     isSuperAdmin: !!row.is_super_admin,
     dataScope: (row.data_scope ?? 'all') as AuthUser['dataScope'],
     employeeId: row.employee_id ?? null,
+    scopeContractors: safeJson(row.scope_contractors),
+    scopeLocations: safeJson(row.scope_locations),
+    scopeDepartments: safeJson(row.scope_departments),
     permissions,
   };
 }
@@ -147,6 +151,16 @@ export function requirePermission(moduleKey: string, action: string) {
   };
 }
 
+/** Month lock and unlock are limited to HR Administrator (and Super Admin). */
+export function requireMonthControl(req: Request, _res: Response, next: NextFunction) {
+  if (!req.user) return next(new HttpError(401, 'Authentication required'));
+  if (req.user.isSuperAdmin) return next();
+  if (req.user.roleName !== 'HR Administrator') {
+    return next(forbidden('Only HR Administrator can lock or unlock an attendance month'));
+  }
+  next();
+}
+
 /** Attach the session user (if any) to every request. */
 export function attachUser(req: Request, _res: Response, next: NextFunction) {
   const cookieToken = req.cookies?.sid as string | undefined;
@@ -167,7 +181,7 @@ export function attachUser(req: Request, _res: Response, next: NextFunction) {
 // --- simple brute-force protection -------------------------------------------------
 const attempts = new Map<string, { count: number; firstAt: number }>();
 const WINDOW_MS = 10 * 60 * 1000;
-const MAX_ATTEMPTS = 10;
+const MAX_ATTEMPTS = 5;
 
 export function checkLoginRate(ip: string, username: string) {
   // Drop expired keys so a long-running server does not accumulate every

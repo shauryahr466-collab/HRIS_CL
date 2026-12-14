@@ -1,11 +1,27 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, download, hours, qs, today } from '../api';
 import { useDebounced, useFetch, useRealtime } from '../hooks';
 import { useAuth } from '../auth';
 import {
   Button, Card, Column, DataTable, DateField, Field, Input, Modal, Notice, PageHeader, Pagination, Select, StatCard, TextArea, useToast,
 } from '../ui';
-import { bsDateShort, dualDateTime } from '../bs';
+import { bsDateLabel, dualDateTime } from '../bs';
+
+const DASH = '—';
+/** Hours, or a dash when there is no figure. A missing figure is never 0. */
+function hoursOrDash(minutes: number | null | undefined): string {
+  if (minutes === null || minutes === undefined) return DASH;
+  return hours(minutes);
+}
+/** HH:MM from a stored timestamp; a dash when the punch is missing. */
+function clockTime(value: string | null | undefined): string {
+  const text = String(value ?? '');
+  if (!text || text.startsWith('0000')) return DASH;
+  const m = /(\d{2}):(\d{2})/.exec(text.slice(10));
+  return m ? `${m[1]}:${m[2]}` : DASH;
+}
+import DashboardStrip from '../components/DashboardStrip';
 
 type DecisionAction = 'approve' | 'reject' | 'reopen';
 
@@ -86,24 +102,22 @@ export default function OvertimeReconciliation() {
     .map((r) => ({ employeeId: r.employee_id, workDate: r.work_date }));
 
   const preview = useMemo(() => {
-    const bio = Number(detail?.bio_ot_minutes ?? 0);
-    const supervisor = Math.max(0, toMinutes(supervisorOt) ?? 0);
+    const bio = detail ? Number(detail.bio_ot_minutes ?? 0) : 0;
+    const supervisorTyped = toMinutes(supervisorOt);
+    const supervisor = supervisorTyped === null ? null : Math.max(0, supervisorTyped);
     const gate = Math.max(0, toMinutes(gatePass) ?? 0);
-    const compared = Math.min(bio, supervisor);
+    const compared = supervisor === null ? bio : Math.min(bio, supervisor);
     const deduction = Math.min(gate, compared);
     const final = Math.max(0, compared - deduction);
-    return {
-      compared,
-      deduction,
-      final,
-      saving: Math.max(0, bio - supervisor),
-      supervisorCut: Math.max(0, bio - supervisor),
-    };
+    const supervisorCut = supervisor === null ? 0 : Math.max(0, bio - supervisor);
+    return { compared, deduction, final, saving: supervisorCut, supervisorCut, hasSupervisor: supervisor !== null };
   }, [detail, supervisorOt, gatePass]);
 
   function openDetail(row: any) {
     setDetail(row);
-    setSupervisorOt(hours(row.supervisor_ot_minutes ?? 0));
+    // No supervisor figure yet? Leave the field empty, so a save can never
+    // record a silent zero claim against the biometric OT.
+    setSupervisorOt(row.has_supervisor_ot && row.supervisor_ot_minutes !== null ? hours(row.supervisor_ot_minutes) : '');
     setGatePass(hours(row.gate_pass_minutes ?? 0));
     setRemarks(row.remarks ?? '');
   }
@@ -175,33 +189,63 @@ export default function OvertimeReconciliation() {
   const columns: Column<any>[] = [
     {
       key: 'work_date',
-      header: 'Date (AD / BS)',
+      header: 'Date (BS / AD)',
       render: (r) => (
         <span className="nowrap">
-          {r.work_date}
+          {bsDateLabel(r.work_date)}
           <br />
-          <span className="small muted">{bsDateShort(r.work_date)} BS</span>
+          <span className="small muted">{r.work_date}</span>
         </span>
       ),
     },
     { key: 'emp_code', header: 'Employee Code' },
-    { key: 'employee_name', header: 'Employee Name' },
+    { key: 'employee_name', header: 'Employee Name', render: (r) => <Link to={`/employees/${r.employee_id}`}>{r.employee_name}</Link> },
     { key: 'department', header: 'Department' },
+    {
+      key: 'shift',
+      header: 'Shift',
+      width: 78,
+      render: (r) => (r.shift ? <span className="nowrap">{r.shift}</span> : <span className="muted">{DASH}</span>),
+    },
+    {
+      key: 'req_wh_minutes',
+      header: 'Req WH',
+      align: 'right',
+      width: 70,
+      render: (r) => <span className={r.req_wh_minutes === null || r.req_wh_minutes === undefined ? 'muted' : undefined}>{hoursOrDash(r.req_wh_minutes)}</span>,
+    },
+    {
+      key: 'in_time',
+      header: 'In Time',
+      align: 'right',
+      width: 68,
+      render: (r) => <span className={`nowrap ${clockTime(r.in_time) === DASH ? 'muted' : ''}`}>{clockTime(r.in_time)}</span>,
+    },
+    {
+      key: 'out_time',
+      header: 'Out Time',
+      align: 'right',
+      width: 70,
+      render: (r) => <span className={`nowrap ${clockTime(r.out_time) === DASH ? 'muted' : ''}`}>{clockTime(r.out_time)}</span>,
+    },
     {
       key: 'bio_ot_minutes',
       header: 'Bio OT',
       align: 'right',
-      render: (r) => <span title={`${r.bio_ot_minutes} minutes`}>{hours(r.bio_ot_minutes)}</span>,
+      render: (r) => <span title={`${r.bio_ot_minutes} minutes from the machine`}>{hours(r.bio_ot_minutes)}</span>,
     },
     {
       key: 'supervisor_ot_minutes',
       header: 'Supervisor OT',
       align: 'right',
-      render: (r) => (
-        <span title={`${r.supervisor_ot_minutes} minutes`} style={r.supervisor_ot_minutes < r.bio_ot_minutes ? { color: '#b45309', fontWeight: 700 } : undefined}>
-          {hours(r.supervisor_ot_minutes)}
-        </span>
-      ),
+      render: (r) =>
+        r.has_supervisor_ot ? (
+          <span title={`${r.supervisor_ot_minutes} minutes`} style={r.supervisor_ot_minutes < r.bio_ot_minutes ? { color: '#b45309', fontWeight: 700 } : undefined}>
+            {hours(r.supervisor_ot_minutes)}
+          </span>
+        ) : (
+          <span className="muted">{DASH}</span>
+        ),
     },
     {
       key: 'gate_pass_minutes',
@@ -235,9 +279,12 @@ export default function OvertimeReconciliation() {
 
   return (
     <div className="stack">
+      
+    <DashboardStrip items={[{ label: 'Open', value: '-', to: '/ot-reconciliation' }]} />
+
       <PageHeader
         title="Overtime Reconciliation"
-        subtitle="Compare biometric OT, supervisor OT and gate pass. The lower of bio/supervisor is paid, gate pass is deducted, and the supervisor cut is HR saving."
+        subtitle="Bio OT is the machine figure only. Final OT is the lower of bio and supervisor OT, minus gate pass."
         actions={
           <>
             {has('ot_reconciliation', 'export') ? (
@@ -265,8 +312,8 @@ export default function OvertimeReconciliation() {
       />
 
       <Notice tone="info">
-        <strong>Final OT = lower of bio and supervisor OT − gate pass.</strong>{' '}
-        If the supervisor claims less than biometric OT, that cut is HR saving. Gate-pass time is deducted after the lower value is chosen and is shown separately.
+        <strong>Final OT = lower of Bio OT and Supervisor OT − gate pass.</strong>{' '}
+        If only one figure exists, that figure is used. If the supervisor claims less than biometric OT, that cut is HR saving. A supervisor entry never changes Bio OT. Gate-pass time is deducted after the lower value is chosen.
       </Notice>
 
       <div className="grid grid-stats">
@@ -342,7 +389,7 @@ export default function OvertimeReconciliation() {
         {detail ? (
           <div className="stack">
             <div className="small muted">
-              {detail.employee_name} · {detail.department || 'No department'} · {detail.shift || 'No shift'} · {bsDateShort(detail.work_date)} BS
+              {detail.employee_name} · {detail.department || 'No department'} · {detail.shift || 'No shift'} · {bsDateLabel(detail.work_date)}
             </div>
             {detail.status === 'approved' ? (
               <Notice tone="success">
@@ -357,7 +404,7 @@ export default function OvertimeReconciliation() {
 
             <div className="grid grid-4">
               <StatCard label="Bio OT (from punches)" value={hours(detail.bio_ot_minutes)} hint="biometric OT" tone="blue" />
-              <StatCard label="Compared (lower)" value={hours(preview.compared)} hint="min(bio, supervisor)" tone="indigo" />
+              <StatCard label="Compared (lower)" value={hours(preview.compared)} hint={preview.hasSupervisor ? 'min(bio, supervisor)' : 'bio only'} tone="indigo" />
               <StatCard label="Final Eligible OT" value={hours(preview.final)} hint={`after ${hours(preview.deduction)} gate pass`} tone="teal" />
               <StatCard label="HR Saving" value={hours(preview.saving)} hint={`supervisor cut ${hours(preview.supervisorCut)}`} tone="green" />
             </div>

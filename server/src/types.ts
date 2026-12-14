@@ -7,6 +7,9 @@ export interface AuthUser {
   isSuperAdmin: boolean;
   dataScope: 'all' | 'own_department' | 'own_team';
   employeeId: number | null;
+  scopeContractors: number[];
+  scopeLocations: string[];
+  scopeDepartments: number[];
   permissions: Set<string>;
 }
 
