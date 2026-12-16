@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, download, hours, qs, today } from '../api';
-import { useDebounced, useFetch } from '../hooks';
+import { useDebounced, useFetch, useRealtime } from '../hooks';
 import { useAuth } from '../auth';
 import { Button, Card, DateField, Field, Input, Modal, Notice, PageHeader, Select, TextArea, useToast } from '../ui';
 import { adToBs, bsDateShort, bsMonthName, bsMonthRange, currentBsYearMonth, dualDateTime } from '../bs';
@@ -38,7 +38,7 @@ export default function MonthlyReconciliation() {
   const debounced = useDebounced(search);
   const meta = useFetch<any>('/employees/options');
   const stripPath = `/attendance/monthly-strip?calendar=${calendarMode}&year=${year}&month=${month}&bsYear=${bsYear}&bsMonth=${bsMonth}`;
-  const { data: strip } = useFetch<any>(stripPath);
+  const { data: strip, reload: reloadStrip } = useFetch<any>(stripPath);
 
   // Keep the AD and BS month pickers in sync.
   useEffect(() => {
@@ -65,6 +65,13 @@ export default function MonthlyReconciliation() {
     [calendarMode, year, month, bsYear, bsMonth, contractorId, workLocation, departmentId, debounced],
   );
   const { data, loading, error, reload } = useFetch<any>(path);
+
+  useRealtime((event) => {
+    if (['attendance.corrected', 'attendance.processed', 'attendance.approved', 'attendance.reopened', 'dashboard.refresh', 'overtime.updated'].includes(event)) {
+      reload();
+      reloadStrip();
+    }
+  });
 
   const [day, setDay] = useState<any>(null);
   const [form, setForm] = useState({ firstIn: '', lastOut: '', remarks: '' });

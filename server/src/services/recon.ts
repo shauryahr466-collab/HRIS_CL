@@ -246,6 +246,14 @@ export function correctAttendance(
   if (next.status_code && !get('SELECT code FROM attendance_codes WHERE code = ?', next.status_code)) {
     throw badRequest(`Unknown attendance status code: ${next.status_code}`);
   }
+  // A changed status takes the paid factor from the code master, so paid days
+  // follow the new code.
+  const statusChanged = String(next.status_code ?? '') !== String(row.status_code ?? '');
+  let nextPaidFactor: number | null = row.paid_factor ?? null;
+  if (statusChanged) {
+    const codeRow = get<{ paid_factor: number }>('SELECT paid_factor FROM attendance_codes WHERE code = ?', next.status_code);
+    nextPaidFactor = codeRow ? Number(codeRow.paid_factor) : null;
+  }
   const nextForce = p.force || p.statusCode === 'FP' || row.is_force ? 1 : 0;
   let worked = derived ? derived.workedMinutes : row.worked_minutes;
   if (!derived && next.first_in && next.last_out) {
@@ -271,11 +279,12 @@ export function correctAttendance(
   }
   if (worked !== row.worked_minutes) changes.push(['worked_minutes', row.worked_minutes, worked]);
   if (nextForce !== (row.is_force ?? 0)) changes.push(['is_force', row.is_force, nextForce]);
+  if (String(row.paid_factor ?? '') !== String(nextPaidFactor ?? '')) changes.push(['paid_factor', row.paid_factor, nextPaidFactor]);
 
   tx(() => {
     run(
       `UPDATE attendance_daily SET status_code = ?, first_in = ?, last_out = ?, ot_minutes = ?, late_minutes = ?,
-         early_minutes = ?, remarks = ?, worked_minutes = ?, is_force = ?, is_manual = 1, source = 'manual', updated_at = datetime('now')
+         early_minutes = ?, remarks = ?, worked_minutes = ?, is_force = ?, paid_factor = ?, is_manual = 1, source = 'manual', updated_at = datetime('now')
        WHERE id = ?`,
       next.status_code,
       next.first_in,
@@ -286,6 +295,7 @@ export function correctAttendance(
       next.remarks,
       worked,
       nextForce,
+      nextPaidFactor,
       row.id,
     );
     for (const [field, oldValue, newValue] of changes) {

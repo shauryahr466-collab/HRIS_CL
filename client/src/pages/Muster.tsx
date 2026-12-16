@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, download, hours, qs, today } from '../api';
-import { useFetch } from '../hooks';
+import { useFetch, useRealtime } from '../hooks';
 import { useAuth } from '../auth';
 import { useToast } from '../ui';
-import { Button, Card, Field, Input, Modal, Notice, PageHeader, Select, Spinner, StatCard } from '../ui';
+import { Button, Card, Input, Notice, PageHeader, Select, Spinner, StatCard } from '../ui';
 import { BS_MONTHS, bsMonthLabel, bsMonthName, currentBsYearMonth } from '../bs';
 import DashboardStrip from '../components/DashboardStrip';
 
@@ -33,10 +33,7 @@ export default function Muster() {
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [cellPopup, setCellPopup] = useState<any>(null);
-  const [cellCode, setCellCode] = useState('');
-  const [cellReason, setCellReason] = useState('');
-  const [cellBusy, setCellBusy] = useState(false);
+  const [savingCell, setSavingCell] = useState<string | null>(null);
   const meta = useFetch<any>('/employees/options');
   const path = useMemo(
     () =>
@@ -53,7 +50,14 @@ export default function Muster() {
       })}`,
     [calendar, year, month, bsPeriod, departmentId, branchId, employeeId],
   );
-  const { data, loading, error } = useFetch<any>(path);
+  const { data, loading, error, reload, setData } = useFetch<any>(path);
+
+  useRealtime((event) => {
+    if (savingCell) return;
+    if (['attendance.corrected', 'attendance.processed', 'attendance.approved', 'attendance.reopened', 'dashboard.refresh'].includes(event)) {
+      reload();
+    }
+  });
 
   const days: number = data?.days ?? 30;
   const monthName = new Date(year, month - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
@@ -101,24 +105,53 @@ export default function Muster() {
     return t;
   }, [data]);
 
-  async function saveCell() {
-    if (!cellPopup) return;
-    setCellBusy(true);
+  async function saveCellCode(row: any, date: string, code: string) {
+    const cell = row.days?.[date];
+    const current = cell?.code ?? '';
+    if (!code || code === current) return;
+    const key = `${row.employeeId}:${date}`;
+    const info = codes.get(code);
+    const shown = code === 'P' && Number(cell?.ot ?? 0) > 0 ? 'P+OT' : code;
+    const shownInfo = codes.get(shown) ?? info;
+    setSavingCell(key);
     try {
       await api.post('/attendance/recon/correct', {
-        employeeId: cellPopup.row.employeeId,
-        workDate: cellPopup.date,
-        statusCode: cellCode,
-        reason: cellReason || 'Muster cell correction',
+        employeeId: row.employeeId,
+        workDate: date,
+        statusCode: code,
+        reason: `Muster cell correction: ${code} ${info?.name ?? ''}`.trim(),
       });
-      toast.success('Day corrected');
-      setCellPopup(null);
-      // reload page data by triggering fetch again is not available; reload whole page
-      window.location.reload();
+      setData((prev: any) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          rows: (prev.rows ?? []).map((r: any) => {
+            if (r.employeeId !== row.employeeId) return r;
+            const old = r.days?.[date];
+            const nextCell = old
+              ? { ...old, code: shown, name: shownInfo?.name ?? old.name, color: shownInfo?.color ?? old.color }
+              : {
+                  code: shown,
+                  firstIn: null,
+                  lastOut: null,
+                  name: shownInfo?.name ?? '',
+                  color: shownInfo?.color ?? '',
+                  paidFactor: 0,
+                  isPresent: 0,
+                  late: false,
+                  early: false,
+                  ot: 0,
+                };
+            return { ...r, days: { ...(r.days ?? {}), [date]: nextCell } };
+          }),
+        };
+      });
+      toast.success(`${row.name} · ${date}: ${shown} ${shownInfo?.name ?? ''}`.trim());
+      await reload();
     } catch (err: any) {
-      toast.error(err?.message ?? 'Could not correct day');
+      toast.error(err?.message ?? 'Could not save the cell');
     } finally {
-      setCellBusy(false);
+      setSavingCell(null);
     }
   }
 
@@ -244,8 +277,8 @@ export default function Muster() {
           </div>
 
           <Notice tone="info">
-            Rows are generated from daily attendance. To change a day, correct it in Daily Attendance Reconciliation — the muster
-            roll recalculates automatically and keeps an audit trail.
+            Pick a code from any day cell to change it. The change saves immediately, updates the cell, and syncs to Monthly
+            Reconciliation and the Attendance Calendar. The audit trail is kept.
           </Notice>
 
           <div className="legend">
@@ -282,9 +315,27 @@ export default function Muster() {
                       {Array.from({ length: days }, (_, i) => {
                         const date = `${data.from.slice(0, 8)}${String(i + 1).padStart(2, '0')}`;
                         const cell = r.days[date];
+                        const key = `${r.employeeId}:${date}`;
+                        const saving = savingCell === key;
+                        const current = cell?.code ?? '';
+                        const color = codes.get(current)?.color ?? (current === 'P+OT' ? '#15803d' : undefined);
                         return (
-                          <td key={i} title={cell ? `${cell.name}${cell.late ? ' · late' : ''}${cell.ot ? ' · OT ' + Math.round(cell.ot / 60 * 100) / 100 + 'h' : ''}` : ''} style={{ cursor: 'pointer' }} onClick={() => { setCellPopup({ row: r, date }); setCellCode(cell?.code ?? ''); setCellReason(''); }}>
-                            {cell ? <span className="muster-cell" style={{ color: codes.get(cell.code)?.color ?? (cell.code === 'P+OT' ? '#15803d' : undefined) }}>{cell.code}{cell.late ? '*' : ''}</span> : ''}
+                          <td key={i} title={cell ? `${cell.name}${cell.late ? ' · late' : ''}${cell.ot ? ' · OT ' + Math.round(cell.ot / 60 * 100) / 100 + 'h' : ''}` : ''}>
+                            <select
+                              className="muster-select"
+                              aria-label={`${r.name} ${date}`}
+                              value={current}
+                              disabled={saving}
+                              style={{ color, opacity: saving ? 0.5 : 1 }}
+                              onChange={(e) => saveCellCode(r, date, e.target.value)}
+                            >
+                              <option value="">—</option>
+                              {current && !codes.has(current) ? <option value={current}>{current}</option> : null}
+                              {(data.codes ?? []).map((c: any) => (
+                                <option key={c.code} value={c.code} title={`${c.code} = ${c.name}`}>{c.code}</option>
+                              ))}
+                            </select>
+                            {cell?.late ? <span className="muster-late" title="Late arrival">*</span> : null}
                           </td>
                         );
                       })}
@@ -316,13 +367,6 @@ export default function Muster() {
             </div>
           </Card>
 
-          <Modal open={!!cellPopup} title="Correct day" onClose={() => setCellPopup(null)} footer={<><Button onClick={() => setCellPopup(null)}>Cancel</Button><Button variant="primary" loading={cellBusy} onClick={saveCell}>Save</Button></>}>
-            <div className="stack">
-              <p>{cellPopup?.row?.name} · {cellPopup?.date}</p>
-              <Field label="Code"><Input autoFocus value={cellCode} onChange={(e) => setCellCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === 'Enter') saveCell(); }} /></Field>
-              <Field label="Reason"><Input value={cellReason} onChange={(e) => setCellReason(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveCell(); }} /></Field>
-            </div>
-          </Modal>
         </>
       ) : loading ? <div className="card card-pad"><Spinner /> Loading muster roll…</div> : null}
     </div>

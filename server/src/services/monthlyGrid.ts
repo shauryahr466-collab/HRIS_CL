@@ -129,8 +129,11 @@ export function monthGrid(filters: MonthGridFilters, user?: AuthUser) {
       )
     : [];
 
+  const codeRows = new Map<string, any>(
+    all<any>('SELECT code, name, color, paid_factor, is_active FROM attendance_codes').map((r) => [r.code, r]),
+  );
   const paidFactors = new Map<string, number>(
-    all<{ code: string; paid_factor: number }>('SELECT code, paid_factor FROM attendance_codes').map((r) => [r.code, Number(r.paid_factor)]),
+    [...codeRows.values()].map((r) => [r.code, Number(r.paid_factor)]),
   );
   const rosterMap = new Map<string, { shift_id: number | null; is_week_off: number }>();
   if (ids.length) {
@@ -147,11 +150,17 @@ export function monthGrid(filters: MonthGridFilters, user?: AuthUser) {
   const byEmp = new Map<number, Record<string, any>>();
   for (const a of attendance) {
     const map = byEmp.get(a.employee_id) ?? {};
-    const info = codeInfo(a.status_code);
+    const stored = codeRows.get(a.status_code);
+    const official = displayCode(a.status_code);
+    const active = Number(stored?.is_active ?? 0) === 1;
+    const cellBase = active && a.status_code !== 'HD' ? a.status_code : official;
+    const shown = cellBase === 'P' && Number(a.ot_minutes ?? 0) > 0 ? 'P+OT' : cellBase;
+    const info = codeRows.get(shown) ?? codeInfo(a.status_code);
     map[a.work_date] = {
       date: a.work_date,
-      code: displayCode(a.status_code),
+      code: shown,
       storedCode: a.status_code,
+      summaryCode: official,
       name: info.name,
       color: info.color,
       paidFactor: a.paid_factor ?? paidFactors.get(a.status_code) ?? 0,
@@ -192,6 +201,7 @@ export function monthGrid(filters: MonthGridFilters, user?: AuthUser) {
           date: d,
           code: h.is_paid ? 'PH' : 'H',
           storedCode: h.is_paid ? 'PH' : 'H',
+          summaryCode: h.is_paid ? 'PH' : 'H',
           name: h.name,
           color: '#7c3aed',
           paidFactor: h.is_paid ? 1 : 0,
@@ -224,6 +234,7 @@ export function monthGrid(filters: MonthGridFilters, user?: AuthUser) {
           date: d,
           code: 'WO',
           storedCode: 'WO',
+          summaryCode: 'WO',
           name: 'Weekly off',
           color: '#64748b',
           paidFactor: 0,
@@ -289,7 +300,8 @@ export function monthGrid(filters: MonthGridFilters, user?: AuthUser) {
     let otMinutes = 0;
     let paidDays = 0;
     for (const cell of Object.values(row.days) as any[]) {
-      counts[cell.code] = (counts[cell.code] ?? 0) + 1;
+      const code = cell.summaryCode ?? cell.code;
+      counts[code] = (counts[code] ?? 0) + 1;
       otMinutes += Number(cell.otMinutes ?? 0);
       paidDays += Number(cell.paidFactor ?? 0);
     }

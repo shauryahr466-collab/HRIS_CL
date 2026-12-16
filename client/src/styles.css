@@ -534,6 +534,9 @@ input, select, textarea { font-family: inherit; font-size: var(--fs-body); }
 .muster-table td, .muster-table th { padding: 3px 4px !important; text-align: center; }
 .muster-table td.name-col, .muster-table th.name-col { text-align: left; }
 .muster-cell { font-weight: var(--fw-bold); }
+.muster-select { font: inherit; font-weight: var(--fw-bold); color: inherit; background: transparent; border: 0; padding: 0; cursor: pointer; text-align: center; max-width: 100%; }
+.muster-select:disabled { cursor: wait; }
+.muster-late { color: #b45309; font-weight: var(--fw-bold); }
 .muster-cell.P, .muster-cell.OT, .muster-cell.OD, .muster-cell.FD, .muster-cell.FA { color: #15803d; }
 .muster-cell.A { color: #b91c1c; }
 .muster-cell.WO { color: #64748b; }

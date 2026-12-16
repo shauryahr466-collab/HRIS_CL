@@ -6,6 +6,8 @@ import type { AuthUser } from '../types';
 
 export interface MusterCell {
   code: string;
+  firstIn: string | null;
+  lastOut: string | null;
   late: boolean;
   early: boolean;
   ot: number;
@@ -120,7 +122,7 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
   const empIds = employees.map((e) => e.id);
         const attendance = empIds.length
     ? all<any>(
-        `SELECT a.employee_id, a.work_date, a.status_code, a.late_minutes, a.early_minutes,
+        `SELECT a.employee_id, a.work_date, a.status_code, a.first_in, a.last_out, a.late_minutes, a.early_minutes,
                 COALESCE(o.final_ot_minutes, a.ot_minutes) AS ot_minutes, a.worked_minutes, a.paid_factor, a.is_manual
            FROM attendance_daily a
            LEFT JOIN overtime_recon o ON o.employee_id = a.employee_id AND o.work_date = a.work_date AND o.status = 'approved'
@@ -174,12 +176,20 @@ export function musterData(filters: MusterFilters, user?: AuthUser) {
     };
     for (const a of byEmp.get(e.id) ?? []) {
       const stored = codes.get(a.status_code);
-      // The stored code is never rewritten. All display uses the official
-      // seven codes through the one shared alias map.
-      const shown = displayCode(a.status_code) === 'P' && Number(a.ot_minutes ?? 0) > 0 ? 'P+OT' : displayCode(a.status_code);
-      const info = codeInfo(a.status_code);
+      // Totals keep the official display code so the summary columns stay the
+      // same. The cell shows the real active code so it agrees with the legend
+      // and the dropdown. HD folds into H because both are "Half Day" and the
+      // legend lists Half Day once. Inactive codes keep the official code.
+      const official = displayCode(a.status_code);
+      const shown = official === 'P' && Number(a.ot_minutes ?? 0) > 0 ? 'P+OT' : official;
+      const active = Number(stored?.is_active ?? 0) === 1;
+      const cellBase = active && a.status_code !== 'HD' ? a.status_code : official;
+      const cellCode = cellBase === 'P' && Number(a.ot_minutes ?? 0) > 0 ? 'P+OT' : cellBase;
+      const info = codes.get(cellCode) ?? codeInfo(a.status_code);
       row.days[a.work_date] = {
-        code: shown,
+        code: cellCode,
+        firstIn: a.first_in ?? null,
+        lastOut: a.last_out ?? null,
         name: info.name,
         color: info.color,
         paidFactor: Number(stored?.paid_factor ?? 1),
