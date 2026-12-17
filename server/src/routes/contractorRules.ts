@@ -78,8 +78,8 @@ function validate(body: any, id?: number) {
   const workLocation = oneOf(body?.workLocation, LOCATIONS, 'Work location', 'All');
   const attendanceMethod = oneOf(body?.attendanceMethod, METHODS, 'Attendance method', 'biometric');
   const presentMinHours = num(body?.presentMinHours ?? 8, 'Present minimum hours', 0.5, 24);
-  const halfDayMinHours = num(body?.halfDayMinHours ?? 4, 'Half-day minimum hours', 0.25, 24);
-  if (halfDayMinHours >= presentMinHours) throw badRequest('Half-day hours must be less than present hours');
+  // Half day is always half of the required (present minimum) hours.
+  const halfDayMinHours = presentMinHours / 2;
   const graceMinutes = Math.round(num(body?.graceMinutes ?? 15, 'Grace minutes', 0, 240));
   const weeklyOffPay = num(body?.weeklyOffPay ?? 1, 'Weekly off pay', 0, 1);
   const holidayPay = num(body?.holidayPay ?? 1, 'Holiday pay', 0, 1);

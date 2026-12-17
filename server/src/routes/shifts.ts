@@ -43,8 +43,9 @@ function validateShift(body: any) {
   if (!code || !name) throw badRequest('Shift code and name are required');
   if (!TIME_RE.test(startTime) || !TIME_RE.test(endTime)) throw badRequest('Start and end time must be in HH:MM 24-hour format');
   const minHours = Number(body?.minHours ?? 8);
-  const halfDay = Number(body?.halfDayHours ?? 4);
-  if (!(minHours > 0) || !(halfDay > 0) || halfDay > minHours) throw badRequest('Working hours configuration is invalid');
+  // Half day is always half of the required (full day) hours.
+  const halfDay = minHours / 2;
+  if (!(minHours > 0) || !Number.isFinite(minHours)) throw badRequest('Working hours configuration is invalid');
   const weeklyOffs = Array.isArray(body?.weeklyOffs)
     ? body.weeklyOffs.map(Number).filter((n: number) => n >= 0 && n <= 6).join(',')
     : str(body?.weeklyOffs, 20);

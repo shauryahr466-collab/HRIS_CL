@@ -192,8 +192,8 @@ export function seedBase(log: (msg: string) => void = () => {}) {
         ['C', 'C Shift', '22:00', '06:00', 30, 8, 15, 0, 1, 30, '0', 120, 420],
         ['GN', 'General Shift', '08:00', '18:00', 60, 8, 15, 0, 0, 30, '6', 60, 60],
         ['CS', 'Continuous Shift', '04:00', '23:00', 60, 8, 15, 0, 0, 30, '0', 0, 0],
-        ['GSD', 'General Security Day (12 hrs)', '06:00', '18:00', 0, 8, 15, 0, 0, 30, '6', 240, 240],
-        ['GSN', 'General Security Night (12 hrs)', '18:00', '06:00', 0, 8, 15, 0, 1, 30, '6', 240, 240],
+        ['GSD', 'General Security Day (12 hrs)', '06:00', '18:00', 0, 12, 15, 0, 0, 30, '6', 240, 240],
+        ['GSN', 'General Security Night (12 hrs)', '18:00', '06:00', 0, 12, 15, 0, 1, 30, '6', 240, 240],
       ];
       for (const s of shifts) {
         run(
@@ -202,6 +202,7 @@ export function seedBase(log: (msg: string) => void = () => {}) {
           ...s,
         );
       }
+      run('UPDATE shifts SET half_day_hours = min_hours / 2.0 WHERE half_day_hours <> min_hours / 2.0');
     }
 
     if (!get('SELECT id FROM designations LIMIT 1')) {

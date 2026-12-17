@@ -392,8 +392,8 @@ export default function ContractorRules() {
           <Card>
             <h3>Present, half day and pay</h3>
             <div className="form-grid mt8">
-              <Field label="Present minimum hours" required><Input type="number" min="0.5" step="0.25" value={form.presentMinHours} onChange={(e) => update({ presentMinHours: e.target.value })} /></Field>
-              <Field label="Half-day minimum hours" required><Input type="number" min="0.25" step="0.25" value={form.halfDayMinHours} onChange={(e) => update({ halfDayMinHours: e.target.value })} /></Field>
+              <Field label="Present minimum hours" required><Input type="number" min="0.5" step="0.25" value={form.presentMinHours} onChange={(e) => { const v = e.target.value; update({ presentMinHours: v, halfDayMinHours: String((Number(v) || 0) / 2) }); }} /></Field>
+              <Field label="Half-day minimum hours" hint="Always half of the present minimum hours"><Input value={String((Number(form.presentMinHours) || 0) / 2)} disabled /></Field>
               <Field label="Grace minutes"><Input type="number" min="0" step="1" value={form.graceMinutes} onChange={(e) => update({ graceMinutes: e.target.value })} /></Field>
               <Field label="Weekly off pay">
                 <Select value={form.weeklyOffPay} onChange={(e) => update({ weeklyOffPay: e.target.value })}>

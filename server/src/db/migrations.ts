@@ -1449,4 +1449,33 @@ CREATE TABLE bill_conclusions (
 );
 `,
   },
+  {
+    id: 40,
+    name: 'half_day_is_half_required_and_gss_12h',
+    sql: `
+-- Half day means working half of the required hours. The half-day columns
+-- stay for old data and are kept equal to half of the required hours.
+UPDATE shifts SET half_day_hours = min_hours / 2.0 WHERE half_day_hours <> min_hours / 2.0;
+UPDATE contractor_rules SET half_day_min_hours = present_min_hours / 2.0 WHERE half_day_min_hours <> present_min_hours / 2.0;
+
+-- Global Security required hours are 12, so its half day is 6 hours.
+UPDATE shifts SET min_hours = 12, half_day_hours = 6 WHERE code IN ('GSD', 'GSN');
+UPDATE contractor_rules
+   SET present_min_hours = 12, half_day_min_hours = 6
+ WHERE contractor_id IN (SELECT id FROM contractors WHERE code = 'GSS');
+
+-- If Global Security has no rule row yet, add an All-location rule with 12
+-- required hours and no overtime. Existing Global Security rules stay in place.
+INSERT INTO contractor_rules (contractor_id, work_location, present_min_hours, half_day_min_hours, ot_allowed)
+SELECT c.id, 'All', 12, 6, 0
+  FROM contractors c
+ WHERE c.code = 'GSS'
+   AND NOT EXISTS (SELECT 1 FROM contractor_rules r WHERE r.contractor_id = c.id);
+
+UPDATE employees
+   SET required_hours_per_day = 12
+ WHERE contractor_id IN (SELECT id FROM contractors WHERE code = 'GSS')
+   AND (required_hours_per_day IS NULL OR required_hours_per_day <> 12);
+`,
+  },
 ];
