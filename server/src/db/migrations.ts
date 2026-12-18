@@ -1478,4 +1478,37 @@ UPDATE employees
    AND (required_hours_per_day IS NULL OR required_hours_per_day <> 12);
 `,
   },
+  {
+    id: 41,
+    name: 'daily_reconciliation_module',
+    sql: `
+-- Daily Reconciliation extends the existing daily summary table (attendance_daily)
+-- instead of creating a second attendance store. One row per (employee_id, work_date)
+-- already exists; the new columns hold the reconciliation fields.
+ALTER TABLE attendance_daily ADD COLUMN shift_code TEXT;
+ALTER TABLE attendance_daily ADD COLUMN reason_code TEXT;
+ALTER TABLE attendance_daily ADD COLUMN action_state TEXT NOT NULL DEFAULT 'Pending';
+ALTER TABLE attendance_daily ADD COLUMN hr_note TEXT;
+
+-- Rows already locked by the approval workflow show as Locked in the module.
+UPDATE attendance_daily SET action_state = 'Locked' WHERE is_locked = 1;
+
+CREATE INDEX IF NOT EXISTS idx_da_date_status_action ON attendance_daily (work_date, status_code, action_state);
+CREATE INDEX IF NOT EXISTS idx_da_date_action ON attendance_daily (work_date, action_state);
+
+-- Status codes used only by the daily reconciliation screen. They stay inactive
+-- so other screens keep showing only the official attendance codes.
+INSERT OR IGNORE INTO attendance_codes (code, name, category, is_present, is_paid, paid_factor, color, sort_order, is_active) VALUES
+  ('LATE', 'Late', 'present', 1, 1, 1, '#f59e0b', 110, 0),
+  ('WFH', 'Work From Home', 'present', 1, 1, 1, '#0ea5e9', 111, 0),
+  ('CO', 'Comp Off', 'present', 1, 1, 1, '#8b5cf6', 112, 0);
+
+-- Configurable defaults for the daily reconciliation rules. 9 hours matches the
+-- standard 09:00-18:00 preset shifts; half day is half of the full shift.
+INSERT OR IGNORE INTO settings (key, value) VALUES
+  ('recon_grace_minutes', '15'),
+  ('recon_full_shift_hours', '9'),
+  ('recon_half_day_hours', '4.5');
+`,
+  },
 ];

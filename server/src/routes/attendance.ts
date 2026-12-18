@@ -14,8 +14,83 @@ import { getMonthLock, listMonthLocks, lockMonth, unlockMonth } from '../service
 import { addDays, isDateString, todayNepalISO } from '../lib/dates';
 import { lastBackup } from '../services/backup';
 import { broadcast, realtimeStatus } from '../realtime';
+import {
+  bulkPatchDaily,
+  getDailyRules,
+  listDaily,
+  patchDailyRow,
+  saveDailyRules,
+} from '../services/dailyRecon';
 
 const router = Router();
+
+// ------------------------------------------------------------------ daily reconciliation module
+router.get('/attendance/daily', requirePermission('reconciliation', 'view'), ah((req, res) => {
+  const date = isDateString(req.query.date) ? String(req.query.date) : todayNepalISO();
+  res.json(listDaily(date, req.user!));
+}));
+
+router.get('/attendance/daily/rules', requirePermission('reconciliation', 'view'), ah((_req, res) => {
+  res.json(getDailyRules());
+}));
+
+router.put('/attendance/daily/rules', requirePermission('reconciliation', 'edit'), ah((req, res) => {
+  const body = req.body ?? {};
+  res.json(
+    saveDailyRules(
+      {
+        graceMinutes: body.graceMinutes !== undefined ? Number(body.graceMinutes) : undefined,
+        fullShiftHours: body.fullShiftHours !== undefined ? Number(body.fullShiftHours) : undefined,
+        halfDayHours: body.halfDayHours !== undefined ? Number(body.halfDayHours) : undefined,
+        shifts: Array.isArray(body.shifts) ? body.shifts : undefined,
+      },
+      { user: req.user, ip: req.ip },
+    ),
+  );
+}));
+
+// Defined before /:id so "bulk" is never read as a row id.
+router.patch('/attendance/bulk', requirePermission('reconciliation', 'edit'), ah((req, res) => {
+  const employeeIds = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.map(Number) : [];
+  const date = typeof req.body?.date === 'string' ? req.body.date : '';
+  const patch = req.body?.patch ?? {};
+  res.json(
+    bulkPatchDaily(
+      employeeIds,
+      date,
+      {
+        status: patch.status !== undefined ? String(patch.status) : undefined,
+        actionState: patch.actionState !== undefined ? String(patch.actionState) : undefined,
+        reasonCode: patch.reasonCode !== undefined ? (patch.reasonCode === null ? null : String(patch.reasonCode)) : undefined,
+        hrNote: patch.hrNote !== undefined ? (patch.hrNote === null ? null : String(patch.hrNote)) : undefined,
+      },
+      { user: req.user, ip: req.ip },
+    ),
+  );
+}));
+
+// A negative id (-employeeId) creates the missing day row on first edit.
+router.patch('/attendance/:id', requirePermission('reconciliation', 'edit'), ah((req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id === 0) throw badRequest('A valid attendance row id is required');
+  const body = req.body ?? {};
+  res.json(
+    patchDailyRow(
+      id,
+      {
+        shiftCode: body.shiftCode !== undefined ? String(body.shiftCode) : undefined,
+        punchIn: body.punchIn !== undefined ? (body.punchIn === null ? null : String(body.punchIn)) : undefined,
+        punchOut: body.punchOut !== undefined ? (body.punchOut === null ? null : String(body.punchOut)) : undefined,
+        status: body.status !== undefined ? String(body.status) : undefined,
+        reasonCode: body.reasonCode !== undefined ? (body.reasonCode === null ? null : String(body.reasonCode)) : undefined,
+        actionState: body.actionState !== undefined ? String(body.actionState) : undefined,
+        hrNote: body.hrNote !== undefined ? (body.hrNote === null ? null : String(body.hrNote)) : undefined,
+      },
+      { user: req.user, ip: req.ip },
+      body.workDate !== undefined ? String(body.workDate) : undefined,
+    ),
+  );
+}));
 
 router.get('/attendance/codes', ah((_req, res) => {
   res.json({ rows: attendanceCodes() });
